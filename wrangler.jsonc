@@ -3,5 +3,22 @@
   "name": "sistema-temdireito",
   "main": "src/index.js",
   "compatibility_date": "2026-12-01",
-  "observability": { "enabled": true }
+  "observability": { "enabled": true },
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "temdireito-db",
+      "database_id": "2239c1d6-f79b-4dba-9503-701e98b8e568"
+    }
+  ],
+  "vars": {
+    "ACCESS_AUD": "174730077ff63bdcf772eec0894f3e0b678a73b6b27611707fedcb93cbc06d53",
+    "OAB_NUMERO": "403348",
+    "OAB_UF": "SP",
+    "NOME_ADVOGADO": "CHARLYSON DIEGO SOUSA CUTRIM",
+    "MODELO_RESUMO": "claude-haiku-5-5"
+  },
+  "triggers": {
+    "crons": ["23 13 * * 1-5"]
+  }
 }

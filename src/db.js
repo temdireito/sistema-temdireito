@@ -1,0 +1,140 @@
+// Estrutura do banco D1 e dados iniciais.
+// As tabelas são criadas na primeira requisição (CREATE TABLE IF NOT EXISTS),
+// para não depender de comando manual de migração.
+
+const ESQUEMA = [
+  `CREATE TABLE IF NOT EXISTS usuarios (
+    email TEXT PRIMARY KEY,
+    nome TEXT NOT NULL,
+    papel TEXT NOT NULL,              -- admin | estagiario
+    le_publicacoes INTEGER NOT NULL DEFAULT 0,
+    valida_pecas INTEGER NOT NULL DEFAULT 0,
+    ativo INTEGER NOT NULL DEFAULT 1
+  )`,
+  `CREATE TABLE IF NOT EXISTS publicacoes (
+    id TEXT PRIMARY KEY,              -- id da comunicação no DJEN
+    data_disponibilizacao TEXT NOT NULL,
+    data_publicacao TEXT,
+    tribunal TEXT,
+    processo TEXT,
+    processo_mascara TEXT,
+    tipo_comunicacao TEXT,
+    orgao TEXT,
+    classe TEXT,
+    texto TEXT,
+    sigiloso INTEGER NOT NULL DEFAULT 0,
+    status TEXT NOT NULL DEFAULT 'nova',   -- nova | confirmada | sem_providencia
+    ia_json TEXT,
+    ia_erro TEXT,
+    confirmada_por TEXT,
+    confirmada_em TEXT,
+    criada_em TEXT NOT NULL DEFAULT (datetime('now'))
+  )`,
+  `CREATE INDEX IF NOT EXISTS idx_pub_status ON publicacoes(status, data_disponibilizacao)`,
+  `CREATE TABLE IF NOT EXISTS tarefas (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    quadro TEXT NOT NULL,             -- prazos | iniciais | audiencias
+    coluna TEXT NOT NULL,
+    titulo TEXT NOT NULL,
+    peca TEXT,
+    processo TEXT,
+    publicacao_id TEXT,
+    responsavel TEXT,
+    prazo_interno TEXT,
+    prazo_legal TEXT,
+    exige_validacao INTEGER NOT NULL DEFAULT 0,
+    aprovada_por TEXT,
+    aprovada_em TEXT,
+    observacoes TEXT,
+    criada_por TEXT,
+    criada_em TEXT NOT NULL DEFAULT (datetime('now')),
+    concluida_em TEXT
+  )`,
+  `CREATE INDEX IF NOT EXISTS idx_tarefas_quadro ON tarefas(quadro, coluna)`,
+  `CREATE TABLE IF NOT EXISTS eventos (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    tarefa_id INTEGER,
+    usuario TEXT,
+    acao TEXT NOT NULL,
+    de TEXT,
+    para TEXT,
+    em TEXT NOT NULL DEFAULT (datetime('now'))
+  )`,
+  `CREATE TABLE IF NOT EXISTS feriados (
+    data TEXT PRIMARY KEY,
+    descricao TEXT NOT NULL
+  )`,
+  `CREATE TABLE IF NOT EXISTS execucoes (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    origem TEXT,
+    inicio TEXT NOT NULL DEFAULT (datetime('now')),
+    resultado TEXT
+  )`,
+];
+
+const USUARIOS = [
+  ["juridico@temdireito.com", "Dr. Diego", "admin", 1, 1],
+  ["vanessabasilzanini@gmail.com", "Dra. Vanessa", "admin", 0, 0],
+  ["amanda.silva@temdireito.com", "Amanda", "estagiario", 0, 0],
+  ["mayane.kern@temdireito.com", "Mayane", "estagiario", 1, 0],
+  ["joao.santanna@temdireito.com", "João", "estagiario", 0, 0],
+  ["rayanny.aires@temdireito.com", "Rayanny", "estagiario", 0, 0],
+];
+
+// Base inicial de feriados. CONFERIR com o calendário oficial do TJSP:
+// a tabela é editável e deve ser atualizada uma vez por ano.
+const FERIADOS = [
+  ["2026-01-01", "Confraternização Universal"],
+  ["2026-01-25", "Aniversário de São Paulo (capital)"],
+  ["2026-02-16", "Carnaval"],
+  ["2026-02-17", "Carnaval"],
+  ["2026-04-03", "Sexta-feira Santa"],
+  ["2026-04-21", "Tiradentes"],
+  ["2026-05-01", "Dia do Trabalho"],
+  ["2026-06-04", "Corpus Christi"],
+  ["2026-07-09", "Revolução Constitucionalista (SP)"],
+  ["2026-09-07", "Independência"],
+  ["2026-10-12", "Nossa Senhora Aparecida"],
+  ["2026-11-02", "Finados"],
+  ["2026-11-15", "Proclamação da República"],
+  ["2026-11-20", "Dia da Consciência Negra"],
+  ["2026-12-25", "Natal"],
+  ["2027-01-01", "Confraternização Universal"],
+  ["2027-01-25", "Aniversário de São Paulo (capital)"],
+  ["2027-02-08", "Carnaval"],
+  ["2027-02-09", "Carnaval"],
+  ["2027-03-26", "Sexta-feira Santa"],
+  ["2027-04-21", "Tiradentes"],
+  ["2027-05-01", "Dia do Trabalho"],
+  ["2027-05-27", "Corpus Christi"],
+  ["2027-07-09", "Revolução Constitucionalista (SP)"],
+  ["2027-09-07", "Independência"],
+  ["2027-10-12", "Nossa Senhora Aparecida"],
+  ["2027-11-02", "Finados"],
+  ["2027-11-15", "Proclamação da República"],
+  ["2027-11-20", "Dia da Consciência Negra"],
+  ["2027-12-25", "Natal"],
+];
+
+let pronto = false;
+
+export async function garantirEsquema(db) {
+  if (pronto) return;
+  await db.batch(ESQUEMA.map((sql) => db.prepare(sql)));
+  const insUsuario = db.prepare(
+    "INSERT OR IGNORE INTO usuarios (email, nome, papel, le_publicacoes, valida_pecas) VALUES (?, ?, ?, ?, ?)"
+  );
+  const insFeriado = db.prepare("INSERT OR IGNORE INTO feriados (data, descricao) VALUES (?, ?)");
+  await db.batch([
+    ...USUARIOS.map((u) => insUsuario.bind(...u)),
+    ...FERIADOS.map((f) => insFeriado.bind(...f)),
+  ]);
+  pronto = true;
+}
+
+export async function registrarEvento(db, tarefaId, usuario, acao, de = null, para = null) {
+  await db
+    .prepare("INSERT INTO eventos (tarefa_id, usuario, acao, de, para) VALUES (?, ?, ?, ?, ?)")
+    .bind(tarefaId, usuario, acao, de, para)
+    .run();
+}

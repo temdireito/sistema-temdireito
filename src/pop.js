@@ -1,0 +1,105 @@
+// Regras do POP "Abertura de prazos e tarefas" (versão de 10/11/2026).
+// dias = D+N em dias úteis. responsavel = e-mail; "leitor" = quem confirmou a publicação.
+
+const AMANDA = "amanda.silva@temdireito.com";
+const JOAO = "joao.santanna@temdireito.com";
+const RAYANNY = "rayanny.aires@temdireito.com";
+const DIEGO = "juridico@temdireito.com";
+const VANESSA = "vanessabasilzanini@gmail.com";
+
+export const PECAS = [
+  // 1º grau (seção 5)
+  { nome: "Emenda Inicial", responsavel: AMANDA, dias: 1, validacao: true },
+  { nome: "Especificação de Provas", responsavel: AMANDA, dias: 1, validacao: false },
+  { nome: "Protocolo Liminar (envio da decisão à Dra. Vanessa)", responsavel: "leitor", dias: 1, validacao: false },
+  { nome: "Manifestação e-mail inseguro / link enviado", responsavel: AMANDA, dias: 1, validacao: false },
+  { nome: "Descumprimento + Majoração/Fixação", responsavel: AMANDA, dias: 1, validacao: false },
+  { nome: "Prosseguimento do feito", responsavel: AMANDA, dias: 1, validacao: false },
+  { nome: "Réplica", responsavel: AMANDA, dias: 5, validacao: true },
+  { nome: "Indicação de novo e-mail", responsavel: AMANDA, dias: 5, validacao: false },
+  { nome: "Cumprimento Provisório", responsavel: RAYANNY, dias: 10, validacao: false },
+  // Recursais (seções 6 e 7)
+  { nome: "Embargos de Declaração", responsavel: JOAO, dias: 2, validacao: true },
+  { nome: "Embargos de Declaração contra liminar indeferida", responsavel: JOAO, dias: 1, validacao: true },
+  { nome: "Contrarrazões de ED", responsavel: JOAO, dias: 2, validacao: true },
+  { nome: "Agravo de Instrumento", responsavel: JOAO, dias: 5, validacao: true },
+  { nome: "Contraminuta ao Agravo", responsavel: JOAO, dias: 5, validacao: true },
+  { nome: "Apelação", responsavel: JOAO, dias: 5, validacao: true },
+  { nome: "Contrarrazões de Apelação", responsavel: JOAO, dias: 5, validacao: true },
+  { nome: "Recurso Inominado", responsavel: JOAO, dias: 5, validacao: true },
+  { nome: "Memoriais", responsavel: JOAO, dias: 5, validacao: true },
+  // Cumprimento de sentença (seção 9)
+  { nome: "Resposta à Impugnação ao Cumprimento", responsavel: JOAO, dias: 5, validacao: true },
+  { nome: "Pedido de Bloqueio / Penhora", responsavel: JOAO, dias: 5, validacao: true },
+  { nome: "Manifestação no Cumprimento de Sentença", responsavel: JOAO, dias: 5, validacao: false },
+  { nome: "Cumprimento Definitivo", responsavel: JOAO, dias: 16, validacao: true },
+  // Outras rotinas
+  { nome: "Ofício de cumprimento (Dra. Vanessa)", responsavel: VANESSA, dias: 5, validacao: false },
+  { nome: "Elaborar MLE / verificar MLE ou alvará", responsavel: DIEGO, dias: 1, validacao: false },
+  { nome: "Cancelamento de audiência JEC", responsavel: "leitor", dias: 5, validacao: false },
+  { nome: "Réplica JEC (1 dia útil antes da audiência)", responsavel: JOAO, dias: null, validacao: true },
+  { nome: "Análise do Dr. Diego (decisão não listada)", responsavel: DIEGO, dias: 1, validacao: false },
+];
+
+export const SEM_PROVIDENCIA = "Sem providência (apenas ciência)";
+export const VERIFICAR_SIGILOSO = "Verificar teor no sistema do tribunal (sigiloso)";
+
+export function regraDaPeca(nome) {
+  return PECAS.find((p) => p.nome === nome) || null;
+}
+
+export const QUADROS = {
+  prazos: { titulo: "Prazos e publicações", colunas: ["A fazer", "Em andamento", "Revisão", "Protocolado"] },
+  iniciais: { titulo: "Iniciais", colunas: ["Elaborar inicial", "Revisão", "Distribuir/ajuizar", "Distribuída"] },
+  audiencias: { titulo: "Audiências", colunas: ["Agendada", "Preparação", "Realizada"] },
+};
+
+// ---------- Dias úteis ----------
+
+function iso(d) {
+  return d.toISOString().slice(0, 10);
+}
+
+function emRecesso(d) {
+  // Suspensão de prazos de 20/12 a 20/01 (CPC, art. 220). CONFERIR regras do TJSP.
+  const m = d.getUTCMonth() + 1;
+  const dia = d.getUTCDate();
+  return (m === 12 && dia >= 20) || (m === 1 && dia <= 20);
+}
+
+export async function carregarFeriados(db) {
+  const { results } = await db.prepare("SELECT data FROM feriados").all();
+  return new Set(results.map((r) => r.data));
+}
+
+export function ehDiaUtil(d, feriados) {
+  const sem = d.getUTCDay();
+  if (sem === 0 || sem === 6) return false;
+  if (feriados.has(iso(d))) return false;
+  if (emRecesso(d)) return false;
+  return true;
+}
+
+export function proximoDiaUtil(dataIso, feriados) {
+  const d = new Date(dataIso + "T12:00:00Z");
+  do {
+    d.setUTCDate(d.getUTCDate() + 1);
+  } while (!ehDiaUtil(d, feriados));
+  return iso(d);
+}
+
+export function somarDiasUteis(dataIso, n, feriados) {
+  const d = new Date(dataIso + "T12:00:00Z");
+  let contados = 0;
+  while (contados < n) {
+    d.setUTCDate(d.getUTCDate() + 1);
+    if (ehDiaUtil(d, feriados)) contados++;
+  }
+  return iso(d);
+}
+
+export function formatarData(dataIso) {
+  if (!dataIso) return "";
+  const [a, m, d] = dataIso.slice(0, 10).split("-");
+  return `${d}/${m}/${a}`;
+}
