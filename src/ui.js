@@ -1,4 +1,8 @@
-// Layout e utilidades de HTML. Paleta Tem Direito: azul #1A2B4A, laranja #E87722, alerta #CC3300.
+// Layout e utilidades de HTML.
+// Identidade visual Tem Direito (Código das cores, Manual de Identidade Visual):
+// Azul Marinho #083343 · Cinza-azulado #788887 · Laranja Ocre #DE8D31 · Off White #F0E5CE · Roxo #5B189B
+// Fontes: Ubuntu (corpo), EB Garamond itálico (subtítulos). YU Gothic (títulos) não existe para web: usamos Ubuntu Medium.
+import { LOGO } from "./logo.js";
 
 export function esc(v) {
   return String(v ?? "")
@@ -10,60 +14,115 @@ export function esc(v) {
 }
 
 const CSS = `
+:root{--azul:#083343;--azul2:#0d4459;--cinza:#788887;--ocre:#DE8D31;--off:#F0E5CE;--roxo:#5B189B;--alerta:#C0392B;--fundo:#F6F4EF;--linha:#E3DED3}
 *{box-sizing:border-box}
-body{font-family:Aptos,Calibri,Arial,sans-serif;margin:0;background:#F5F7FA;color:#1A2B4A;font-size:15px}
-header{background:#1A2B4A;color:#fff;padding:12px 20px;border-bottom:4px solid #E87722;display:flex;gap:20px;align-items:center;flex-wrap:wrap}
-header a{color:#fff;text-decoration:none;opacity:.85}
-header a.ativo,header a:hover{opacity:1;border-bottom:2px solid #E87722}
-header .usuario{margin-left:auto;font-size:13px;opacity:.85}
-main{padding:20px;max-width:1400px;margin:0 auto}
-h1{font-size:22px;margin:0 0 12px}
-.aviso{background:#EBF3FB;border:1px solid #1A2B4A;padding:10px 14px;margin-bottom:14px}
-.alerta{background:#FFF5F5;border:2px double #CC3300;color:#CC3300;padding:8px 12px;margin:8px 0;font-weight:bold}
-.card{background:#fff;border-left:4px solid #E87722;padding:14px 16px;margin-bottom:12px}
-.card.sigiloso{border-left-color:#CC3300}
-.meta{font-size:13px;color:#4a5a74;margin-bottom:6px}
-.tag{display:inline-block;background:#1A2B4A;color:#fff;font-size:12px;padding:2px 8px;border-radius:10px;margin:2px 4px 2px 0}
-.tag.laranja{background:#E87722}
-.tag.vermelha{background:#CC3300}
-details summary{cursor:pointer;color:#1A2B4A;font-size:13px;margin-top:6px}
-pre{white-space:pre-wrap;font-family:inherit;font-size:13px;background:#F5F7FA;padding:10px;max-height:320px;overflow:auto}
+body{font-family:Ubuntu,Calibri,Arial,sans-serif;font-weight:300;margin:0;background:var(--fundo);color:var(--azul);font-size:15px;display:flex;min-height:100vh}
+strong,b,h1,h2,h3,button,.num{font-weight:500}
+a{color:var(--azul)}
+nav.lateral{width:232px;flex-shrink:0;background:var(--azul);color:#fff;display:flex;flex-direction:column;position:sticky;top:0;height:100vh}
+nav.lateral .logo{padding:22px 18px 18px;border-bottom:1px solid rgba(255,255,255,.08)}
+nav.lateral .logo img{width:180px;display:block}
+nav.lateral a{display:flex;align-items:center;gap:10px;padding:11px 20px;color:#dfe7ea;text-decoration:none;font-size:14px;border-left:3px solid transparent}
+nav.lateral a:hover{background:var(--azul2);color:#fff}
+nav.lateral a.ativo{background:var(--azul2);color:#fff;border-left-color:var(--ocre);font-weight:500}
+nav.lateral .secao{padding:16px 20px 6px;font-size:11px;letter-spacing:.08em;text-transform:uppercase;color:var(--cinza)}
+nav.lateral .badge{margin-left:auto;background:var(--alerta);color:#fff;font-size:11px;border-radius:9px;padding:1px 7px;font-weight:500}
+nav.lateral .rodape{margin-top:auto;padding:16px 20px;font-size:12px;color:#b9c6cb;border-top:1px solid rgba(255,255,255,.08)}
+.conteudo{flex:1;min-width:0;display:flex;flex-direction:column}
+.topo{background:#fff;border-bottom:1px solid var(--linha);padding:14px 28px;display:flex;align-items:center;gap:16px}
+.topo h1{font-size:22px;margin:0}
+.topo .sub{font-family:"EB Garamond",Garamond,serif;font-style:italic;color:var(--cinza);font-size:17px}
+main{padding:24px 28px;max-width:1500px;width:100%}
+.aviso{background:#fff;border-left:4px solid var(--azul);padding:10px 14px;margin-bottom:16px;font-size:14px}
+.alerta{background:#FDF1EF;border:2px double var(--alerta);color:var(--alerta);padding:8px 12px;margin:8px 0;font-weight:500}
+.kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:14px;margin-bottom:22px}
+.kpi{background:#fff;border-radius:10px;padding:16px 18px;border:1px solid var(--linha)}
+.kpi .num{font-size:32px;line-height:1.1}
+.kpi .rot{font-size:13px;color:var(--cinza);margin-top:4px}
+.kpi.vermelho .num{color:var(--alerta)}
+.kpi.ocre .num{color:var(--ocre)}
+.kpi.roxo .num{color:var(--roxo)}
+.grade{display:grid;grid-template-columns:1.2fr 1fr;gap:18px}
+.painel{background:#fff;border-radius:10px;border:1px solid var(--linha);padding:16px 18px;margin-bottom:18px}
+.painel h2{font-size:16px;margin:0 0 4px}
+.painel .sub{font-family:"EB Garamond",Garamond,serif;font-style:italic;color:var(--cinza);font-size:15px;margin-bottom:12px}
+table{width:100%;border-collapse:collapse;font-size:14px}
+th{text-align:left;font-weight:500;color:var(--cinza);font-size:12px;text-transform:uppercase;letter-spacing:.04em;padding:8px 6px;border-bottom:1px solid var(--linha)}
+td{padding:9px 6px;border-bottom:1px solid #f0ece4;vertical-align:top}
+td.n{text-align:right;font-weight:500}
+td.n.verm{color:var(--alerta)}
+.barra{height:8px;background:#efeae0;border-radius:4px;overflow:hidden;display:flex;min-width:80px}
+.barra span{display:block;height:100%}
+.item{padding:10px 0;border-bottom:1px solid #f0ece4;font-size:14px}
+.item:last-child{border-bottom:0}
+.item .quando{color:var(--cinza);font-size:12px}
+.item.atrasada{border-left:3px solid var(--alerta);padding-left:10px}
+.item.hoje{border-left:3px solid var(--ocre);padding-left:10px}
+.card{background:#fff;border-radius:10px;border:1px solid var(--linha);border-left:4px solid var(--ocre);padding:14px 16px;margin-bottom:12px}
+.card.sigiloso{border-left-color:var(--alerta)}
+.meta{font-size:13px;color:var(--cinza);margin-bottom:6px}
+.tag{display:inline-block;background:var(--off);color:var(--azul);font-size:12px;padding:2px 9px;border-radius:10px;margin:2px 4px 2px 0;font-weight:500}
+.tag.ocre{background:var(--ocre);color:#fff}
+.tag.vermelha{background:var(--alerta);color:#fff}
+.tag.roxo{background:var(--roxo);color:#fff}
+details summary{cursor:pointer;color:var(--azul);font-size:13px;margin-top:6px}
+pre{white-space:pre-wrap;font-family:inherit;font-size:13px;background:var(--fundo);padding:10px;max-height:320px;overflow:auto;border-radius:6px}
 form.linha{display:flex;flex-wrap:wrap;gap:8px;align-items:flex-end;margin-top:10px}
-label{font-size:12px;display:flex;flex-direction:column;gap:3px}
-select,input{font:inherit;padding:6px 8px;border:1px solid #c8d0dc;border-radius:4px;background:#fff}
-button{font:inherit;padding:7px 14px;border:0;border-radius:4px;background:#1A2B4A;color:#fff;cursor:pointer}
-button.laranja{background:#E87722}
-button.claro{background:#e4e8ef;color:#1A2B4A}
-.filtros{display:flex;gap:10px;margin-bottom:14px;flex-wrap:wrap;align-items:center}
-.filtros a{padding:6px 12px;background:#e4e8ef;color:#1A2B4A;text-decoration:none;border-radius:4px}
-.filtros a.ativo{background:#1A2B4A;color:#fff}
-.kanban{display:grid;gap:12px;align-items:start}
-.coluna{background:#e9edf3;padding:10px;min-height:200px}
-.coluna h2{font-size:15px;margin:0 0 10px;display:flex;justify-content:space-between}
-.tarefa{background:#fff;padding:10px;margin-bottom:8px;border-left:4px solid #1A2B4A;font-size:14px}
-.tarefa.atrasada{border-left-color:#CC3300}
-.tarefa.hoje{border-left-color:#E87722}
+label{font-size:12px;display:flex;flex-direction:column;gap:3px;color:var(--cinza)}
+select,input{font:inherit;font-weight:400;padding:7px 9px;border:1px solid var(--linha);border-radius:6px;background:#fff;color:var(--azul)}
+button{font:inherit;padding:8px 15px;border:0;border-radius:6px;background:var(--azul);color:#fff;cursor:pointer}
+button.ocre{background:var(--ocre)}
+button.claro{background:var(--off);color:var(--azul)}
+.filtros{display:flex;gap:10px;margin-bottom:16px;flex-wrap:wrap;align-items:center}
+.filtros a{padding:7px 13px;background:#fff;border:1px solid var(--linha);color:var(--azul);text-decoration:none;border-radius:6px;font-size:14px}
+.filtros a.ativo{background:var(--azul);color:#fff;border-color:var(--azul)}
+.kanban{display:grid;gap:14px;align-items:start;overflow-x:auto}
+.coluna{background:#ECE8DF;border-radius:12px;padding:12px;min-height:240px}
+.coluna:first-child{background:#F7E3C8}
+.coluna h2{font-size:14px;margin:0 0 12px;display:flex;justify-content:space-between;align-items:center}
+.coluna h2 span{background:var(--azul);color:#fff;border-radius:10px;font-size:12px;padding:1px 8px}
+.tarefa{background:#fff;border-radius:8px;padding:11px 12px;margin-bottom:9px;border-left:4px solid var(--cinza);font-size:14px;box-shadow:0 1px 2px rgba(8,51,67,.06)}
+.tarefa.atrasada{border-left-color:var(--alerta)}
+.tarefa.hoje{border-left-color:var(--ocre)}
 .tarefa .acoes{display:flex;gap:6px;margin-top:8px;flex-wrap:wrap}
 .tarefa .acoes form{margin:0}
-.tarefa .acoes button{padding:4px 8px;font-size:12px}
-.vazio{color:#6b7a90;font-style:italic}
-@media (max-width:900px){.kanban{grid-template-columns:1fr!important}}
+.tarefa .acoes button{padding:4px 9px;font-size:12px}
+.vazio{color:var(--cinza);font-style:italic;font-size:14px}
+@media (max-width:1000px){body{flex-direction:column}nav.lateral{width:100%;height:auto;position:static}.grade{grid-template-columns:1fr}.kanban{grid-template-columns:1fr!important}}
 `;
 
-export function pagina({ titulo, usuario, ativo, corpo }) {
-  const link = (href, nome, chave) =>
-    `<a href="${href}" class="${ativo === chave ? "ativo" : ""}">${nome}</a>`;
+const ICONES = {
+  inicio: "▦", publicacoes: "▤", processos: "▣", agenda: "▥", prazos: "◫", iniciais: "✎", audiencias: "◷",
+};
+
+export function pagina({ titulo, subtitulo = "", usuario, ativo, corpo, contadores = {} }) {
+  const link = (href, nome, chave, badge) =>
+    `<a href="${href}" class="${ativo === chave ? "ativo" : ""}"><span>${ICONES[chave] || ""}</span>${nome}${
+      badge ? `<span class="badge">${badge}</span>` : ""
+    }</a>`;
   return new Response(
     `<!DOCTYPE html><html lang="pt-BR"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>${esc(titulo)} · Tem Direito</title><style>${CSS}</style></head><body>
-<header><strong>Tem Direito</strong>
-${link("/publicacoes", "Publicações", "publicacoes")}
-${link("/kanban?quadro=prazos", "Prazos", "prazos")}
-${link("/kanban?quadro=iniciais", "Iniciais", "iniciais")}
-${link("/kanban?quadro=audiencias", "Audiências", "audiencias")}
-<span class="usuario">${usuario ? esc(usuario.nome) + " · " + (usuario.papel === "admin" ? "administrador" : "estagiário") : ""}</span>
-</header><main>${corpo}</main></body></html>`,
+<title>${esc(titulo)} · Tem Direito</title>
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=EB+Garamond:ital@1&family=Ubuntu:wght@300;400;500&display=swap" rel="stylesheet">
+<style>${CSS}</style></head><body>
+<nav class="lateral">
+  <div class="logo"><img src="${LOGO}" alt="Tem Direito Soluções Jurídicas"></div>
+  ${link("/", "Área de trabalho", "inicio")}
+  ${link("/agenda", "Agenda", "agenda")}
+  ${link("/publicacoes", "Publicações", "publicacoes", contadores.publicacoes)}
+  ${link("/processos", "Processos e casos", "processos")}
+  <div class="secao">Gestão kanban</div>
+  ${link("/kanban?quadro=prazos", "Prazos", "prazos", contadores.atrasadas)}
+  ${link("/kanban?quadro=iniciais", "Iniciais", "iniciais")}
+  ${link("/kanban?quadro=audiencias", "Audiências", "audiencias")}
+  <div class="rodape">${usuario ? `${esc(usuario.nome)}<br>${usuario.papel === "admin" ? "Administrador" : "Estagiário"}` : ""}</div>
+</nav>
+<div class="conteudo">
+  <div class="topo"><h1>${esc(titulo)}</h1>${subtitulo ? `<span class="sub">${esc(subtitulo)}</span>` : ""}</div>
+  <main>${corpo}</main>
+</div></body></html>`,
     { headers: { "content-type": "text/html; charset=utf-8" } }
   );
 }
@@ -71,7 +130,7 @@ ${link("/kanban?quadro=audiencias", "Audiências", "audiencias")}
 export function paginaErro(mensagem, status = 403) {
   return new Response(
     `<!DOCTYPE html><html lang="pt-BR"><head><meta charset="utf-8"><title>Acesso</title><style>${CSS}</style></head>
-<body><header><strong>Tem Direito</strong></header><main><div class="alerta">${esc(mensagem)}</div></main></body></html>`,
+<body><div class="conteudo"><main><div class="alerta">${esc(mensagem)}</div><p><a href="/">Voltar à área de trabalho</a></p></main></div></body></html>`,
     { status, headers: { "content-type": "text/html; charset=utf-8" } }
   );
 }

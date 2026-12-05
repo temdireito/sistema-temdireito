@@ -1,6 +1,7 @@
 // Classificação da publicação pela IA: resumo, etiquetas e peça sugerida.
 // A sugestão nunca cria tarefa sozinha: quem lê as publicações confirma.
 import { PECAS, SEM_PROVIDENCIA, VERIFICAR_SIGILOSO } from "./pop.js";
+import { aplicarEtiquetas } from "./processos.js";
 
 export const ETIQUETAS = [
   "liminar deferida",
@@ -115,6 +116,7 @@ export async function classificarPendentes(env, limite = 100) {
       await env.DB.prepare("UPDATE publicacoes SET ia_json = ?, ia_erro = NULL WHERE id = ?")
         .bind(JSON.stringify(r), pub.id)
         .run();
+      await aplicarEtiquetas(env.DB, pub.processo, r.etiquetas);
       ok++;
     } catch (e) {
       await env.DB.prepare("UPDATE publicacoes SET ia_erro = ? WHERE id = ?")

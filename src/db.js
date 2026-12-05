@@ -60,6 +60,23 @@ const ESQUEMA = [
     para TEXT,
     em TEXT NOT NULL DEFAULT (datetime('now'))
   )`,
+  `CREATE TABLE IF NOT EXISTS processos (
+    numero TEXT PRIMARY KEY,          -- somente dígitos
+    numero_mascara TEXT,
+    titulo TEXT,
+    polo_ativo TEXT,
+    polo_passivo TEXT,
+    tribunal TEXT,
+    orgao TEXT,
+    classe TEXT,
+    etiquetas TEXT NOT NULL DEFAULT '[]',
+    principal TEXT,                   -- número do processo principal, se for incidente
+    vinculo_origem TEXT,              -- automatico | manual
+    observacoes TEXT,
+    ultima_mov TEXT,
+    criado_em TEXT NOT NULL DEFAULT (datetime('now'))
+  )`,
+  `CREATE INDEX IF NOT EXISTS idx_proc_principal ON processos(principal)`,
   `CREATE TABLE IF NOT EXISTS feriados (
     data TEXT PRIMARY KEY,
     descricao TEXT NOT NULL
@@ -129,6 +146,15 @@ export async function garantirEsquema(db) {
     ...USUARIOS.map((u) => insUsuario.bind(...u)),
     ...FERIADOS.map((f) => insFeriado.bind(...f)),
   ]);
+  try {
+    await db.prepare("ALTER TABLE publicacoes ADD COLUMN partes TEXT").run();
+  } catch {}
+  // Cria a pasta de cada processo que já tem publicação.
+  await db.prepare(
+    `INSERT OR IGNORE INTO processos (numero, numero_mascara, tribunal, orgao, classe, ultima_mov)
+     SELECT processo, MAX(processo_mascara), MAX(tribunal), MAX(orgao), MAX(classe), MAX(data_disponibilizacao)
+     FROM publicacoes WHERE processo IS NOT NULL GROUP BY processo`
+  ).run();
   pronto = true;
 }
 

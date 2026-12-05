@@ -66,14 +66,45 @@ export async function capturarDjen(env, diasParaTras = 4) {
   const ins = env.DB.prepare(
     `INSERT OR IGNORE INTO publicacoes
      (id, data_disponibilizacao, data_publicacao, tribunal, processo, processo_mascara,
-      tipo_comunicacao, orgao, classe, texto, sigiloso)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      tipo_comunicacao, orgao, classe, texto, sigiloso, partes)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+  );
+  const upProc = env.DB.prepare(
+    `INSERT INTO processos (numero, numero_mascara, titulo, polo_ativo, polo_passivo, tribunal, orgao, classe, ultima_mov)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+     ON CONFLICT(numero) DO UPDATE SET
+       numero_mascara = COALESCE(excluded.numero_mascara, numero_mascara),
+       titulo = COALESCE(titulo, excluded.titulo),
+       polo_ativo = COALESCE(polo_ativo, excluded.polo_ativo),
+       polo_passivo = COALESCE(polo_passivo, excluded.polo_passivo),
+       tribunal = COALESCE(excluded.tribunal, tribunal),
+       orgao = COALESCE(excluded.orgao, orgao),
+       classe = COALESCE(excluded.classe, classe),
+       ultima_mov = MAX(COALESCE(ultima_mov, ''), COALESCE(excluded.ultima_mov, ''))`
   );
   const lote = [];
   for (const item of unicas.values()) {
     const texto = limparHtml(item.texto);
     const sigiloso = /processo sigiloso/i.test(texto.slice(0, 80)) ? 1 : 0;
     const disp = item.data_disponibilizacao;
+    const dest = Array.isArray(item.destinatarios) ? item.destinatarios : [];
+    const ativo = dest.filter((d) => d.polo === "A").map((d) => d.nome).join(", ") || null;
+    const passivo = dest.filter((d) => d.polo === "P").map((d) => d.nome).join(", ") || null;
+    if (item.numero_processo) {
+      lote.push(
+        upProc.bind(
+          String(item.numero_processo),
+          item.numeroprocessocommascara || null,
+          ativo && passivo ? `${ativo} x ${passivo}` : null,
+          ativo,
+          passivo,
+          item.siglaTribunal || null,
+          item.nomeOrgao || null,
+          item.nomeClasse || null,
+          disp || null
+        )
+      );
+    }
     lote.push(
       ins.bind(
         String(item.id),
@@ -86,14 +117,42 @@ export async function capturarDjen(env, diasParaTras = 4) {
         item.nomeOrgao || null,
         item.nomeClasse || null,
         texto.slice(0, 60000),
-        sigiloso
+        sigiloso,
+        JSON.stringify(dest.map((d) => ({ nome: d.nome, polo: d.polo })))
       )
     );
   }
-  let novas = 0;
+  const contar = async () => (await env.DB.prepare("SELECT COUNT(*) AS n FROM publicacoes").first())?.n || 0;
+  const antes = await contar();
   for (let i = 0; i < lote.length; i += 50) {
-    const res = await env.DB.batch(lote.slice(i, i + 50));
-    novas += res.reduce((s, r) => s + (r.meta?.changes || 0), 0);
+    await env.DB.batch(lote.slice(i, i + 50));
   }
+  const novas = (await contar()) - antes;
+  await vincularIncidentes(env.DB);
   return { encontradas: unicas.size, novas };
+}
+
+// Vincula incidente ao processo principal quando a publicação menciona
+// expressamente o processo de origem. Sem menção expressa, nada é vinculado.
+const CNJ = /(\d{7})-?(\d{2})\.?(\d{4})\.?(\d)\.?(\d{2})\.?(\d{4})/g;
+export async function vincularIncidentes(db) {
+  const { results } = await db.prepare(
+    `SELECT p.processo, p.texto FROM publicacoes p JOIN processos r ON r.numero = p.processo
+     WHERE r.principal IS NULL AND p.texto IS NOT NULL`
+  ).all();
+  const upd = db.prepare("UPDATE processos SET principal = ?, vinculo_origem = 'automatico' WHERE numero = ? AND principal IS NULL");
+  const lote = [];
+  for (const { processo, texto } of results) {
+    const t = String(texto);
+    for (const m of t.matchAll(CNJ)) {
+      const numero = m.slice(1).join("");
+      if (numero === processo) continue;
+      const antes = t.slice(Math.max(0, m.index - 80), m.index).toLowerCase();
+      if (/origem|principal|processo de refer|depend|autos n|originári/.test(antes)) {
+        lote.push(upd.bind(numero, processo));
+        break;
+      }
+    }
+  }
+  for (let i = 0; i < lote.length; i += 50) await db.batch(lote.slice(i, i + 50));
 }

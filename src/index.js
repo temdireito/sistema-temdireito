@@ -13,6 +13,8 @@ import {
   somarDiasUteis,
 } from "./pop.js";
 import { esc, pagina, paginaErro, redirecionar } from "./ui.js";
+import { aplicarEtiquetas, editarProcesso, salvarEtiquetas, telaProcesso, telaProcessos } from "./processos.js";
+import { telaAgenda } from "./agenda.js";
 
 const PODE_LER = (u) => u.le_publicacoes === 1 || u.papel === "admin";
 const ADMIN = (u) => u.papel === "admin";
@@ -30,6 +32,124 @@ function opcoesUsuarios(usuarios, selecionado) {
   return usuarios
     .map((u) => `<option value="${esc(u.email)}" ${u.email === selecionado ? "selected" : ""}>${esc(u.nome)}</option>`)
     .join("");
+}
+
+const FINAIS = Object.fromEntries(Object.entries(QUADROS).map(([k, q]) => [k, q.colunas[q.colunas.length - 1]]));
+const SQL_ABERTA = `coluna != CASE quadro ${Object.entries(FINAIS).map(([k, c]) => `WHEN '${k}' THEN '${c}'`).join(" ")} END`;
+
+async function contadores(env, usuario) {
+  const hoje = hojeSP();
+  const pubs = PODE_LER(usuario)
+    ? (await env.DB.prepare("SELECT COUNT(*) AS n FROM publicacoes WHERE status = 'nova'").first())?.n
+    : 0;
+  const filtro = ADMIN(usuario) ? "" : " AND responsavel = ?";
+  const params = ADMIN(usuario) ? [hoje] : [hoje, usuario.email];
+  const atr = (
+    await env.DB.prepare(`SELECT COUNT(*) AS n FROM tarefas WHERE ${SQL_ABERTA} AND prazo_interno < ?${filtro}`)
+      .bind(...params)
+      .first()
+  )?.n;
+  return { publicacoes: pubs || "", atrasadas: atr || "" };
+}
+
+// ---------------- Área de trabalho ----------------
+
+async function telaInicio(env, usuario) {
+  const hoje = hojeSP();
+  const admin = ADMIN(usuario);
+  const usuarios = await listaUsuarios(env.DB);
+  const nomes = Object.fromEntries(usuarios.map((u) => [u.email, u.nome]));
+  const filtro = admin ? "" : " AND responsavel = ?";
+  const p = admin ? [] : [usuario.email];
+
+  const k = await env.DB.prepare(
+    `SELECT
+       SUM(CASE WHEN ${SQL_ABERTA} THEN 1 ELSE 0 END) AS abertas,
+       SUM(CASE WHEN ${SQL_ABERTA} AND prazo_interno < ? THEN 1 ELSE 0 END) AS atrasadas,
+       SUM(CASE WHEN ${SQL_ABERTA} AND prazo_interno = ? THEN 1 ELSE 0 END) AS hoje,
+       SUM(CASE WHEN coluna = 'Revisão' AND exige_validacao = 1 AND aprovada_por IS NULL THEN 1 ELSE 0 END) AS validar,
+       SUM(CASE WHEN concluida_em >= date('now','-30 day') THEN 1 ELSE 0 END) AS concluidas30
+     FROM tarefas WHERE 1=1${filtro}`
+  ).bind(hoje, hoje, ...p).first();
+  const pubs = (await env.DB.prepare("SELECT COUNT(*) AS n FROM publicacoes WHERE status = 'nova'").first())?.n || 0;
+
+  const kpi = (n, rot, cor = "") => `<div class="kpi ${cor}"><div class="num">${n || 0}</div><div class="rot">${rot}</div></div>`;
+  const kpis = `<div class="kpis">
+    ${PODE_LER(usuario) ? kpi(pubs, "Publicações a confirmar", "roxo") : ""}
+    ${kpi(k?.abertas, admin ? "Tarefas abertas no escritório" : "Minhas tarefas abertas")}
+    ${kpi(k?.atrasadas, "Atrasadas", "vermelho")}
+    ${kpi(k?.hoje, "Vencem hoje", "ocre")}
+    ${admin ? kpi(k?.validar, "Aguardando validação do Dr. Diego") : ""}
+    ${kpi(k?.concluidas30, "Concluídas nos últimos 30 dias")}
+  </div>`;
+
+  // Por colaborador (administradores)
+  let porColab = "";
+  if (admin) {
+    const { results } = await env.DB.prepare(
+      `SELECT responsavel,
+         SUM(CASE WHEN ${SQL_ABERTA} THEN 1 ELSE 0 END) AS abertas,
+         SUM(CASE WHEN ${SQL_ABERTA} AND prazo_interno < ? THEN 1 ELSE 0 END) AS atrasadas,
+         SUM(CASE WHEN ${SQL_ABERTA} AND prazo_interno = ? THEN 1 ELSE 0 END) AS hoje,
+         SUM(CASE WHEN concluida_em >= date('now','-30 day') THEN 1 ELSE 0 END) AS concluidas
+       FROM tarefas GROUP BY responsavel`
+    ).bind(hoje, hoje).all();
+    const por = Object.fromEntries(results.map((r) => [r.responsavel, r]));
+    const linhas = usuarios
+      .map((u) => {
+        const r = por[u.email] || { abertas: 0, atrasadas: 0, hoje: 0, concluidas: 0 };
+        const total = (r.concluidas || 0) + (r.atrasadas || 0) || 1;
+        return `<tr><td>${esc(u.nome)}</td><td class="n">${r.abertas || 0}</td>
+          <td class="n ${r.atrasadas ? "verm" : ""}">${r.atrasadas || 0}</td><td class="n">${r.hoje || 0}</td>
+          <td class="n">${r.concluidas || 0}</td>
+          <td><div class="barra"><span style="width:${(100 * (r.concluidas || 0)) / total}%;background:var(--azul)"></span><span style="width:${(100 * (r.atrasadas || 0)) / total}%;background:var(--alerta)"></span></div></td></tr>`;
+      })
+      .join("");
+    porColab = `<div class="painel"><h2>Por colaborador</h2><div class="sub">Abertas, atrasadas e concluídas nos últimos 30 dias</div>
+      <table><tr><th>Colaborador</th><th style="text-align:right">Abertas</th><th style="text-align:right">Atrasadas</th>
+      <th style="text-align:right">Hoje</th><th style="text-align:right">Concluídas</th><th>Concluídas × atrasadas</th></tr>${linhas}</table></div>`;
+  }
+
+  // Próximos prazos
+  const { results: proximas } = await env.DB.prepare(
+    `SELECT * FROM tarefas WHERE ${SQL_ABERTA}${filtro} ORDER BY prazo_interno IS NULL, prazo_interno LIMIT 12`
+  ).bind(...p).all();
+  const listaProx = proximas
+    .map((t) => {
+      const cl = t.prazo_interno && t.prazo_interno < hoje ? "atrasada" : t.prazo_interno === hoje ? "hoje" : "";
+      return `<div class="item ${cl}"><strong>${esc(t.peca || t.titulo)}</strong> · ${esc(t.processo || "")}
+        <div class="quando">${t.prazo_interno ? "Prazo interno " + esc(formatarData(t.prazo_interno)) : "Sem prazo"} · ${esc(nomes[t.responsavel] || "")} · ${esc(t.coluna)}</div></div>`;
+    })
+    .join("");
+
+  // Atividades do escritório
+  const { results: evs } = await env.DB.prepare(
+    `SELECT e.*, t.peca, t.titulo, t.processo FROM eventos e LEFT JOIN tarefas t ON t.id = e.tarefa_id
+     ${admin ? "" : "WHERE t.responsavel = ? OR e.usuario = ?"} ORDER BY e.id DESC LIMIT 15`
+  ).bind(...(admin ? [] : [usuario.email, usuario.email])).all();
+  const verbo = (e) =>
+    e.acao === "criada" ? "criou" : e.acao === "aprovou" ? "aprovou" : `moveu para ${e.para}`;
+  const listaEv = evs
+    .map((e) => `<div class="item"><strong>${esc(nomes[e.usuario] || e.usuario)}</strong> ${esc(verbo(e))}
+      <em>${esc(e.peca || e.titulo || "")}</em> ${esc(e.processo || "")}<div class="quando">${esc(formatarData(e.em))} ${esc(String(e.em).slice(11, 16))} UTC</div></div>`)
+    .join("");
+
+  const corpo = `${kpis}
+    ${porColab}
+    <div class="grade">
+      <div class="painel"><h2>${admin ? "Próximos prazos do escritório" : "Meus próximos prazos"}</h2><div class="sub">Ordenados pelo prazo interno</div>
+        ${listaProx || '<p class="vazio">Nenhuma tarefa aberta.</p>'}</div>
+      <div class="painel"><h2>Atividades do escritório</h2><div class="sub">Últimas movimentações</div>
+        ${listaEv || '<p class="vazio">Nenhuma atividade ainda.</p>'}</div>
+    </div>`;
+  return pagina({
+    titulo: `Olá, ${usuario.nome}`,
+    subtitulo: "A gente resolve.",
+    usuario,
+    ativo: "inicio",
+    corpo,
+    contadores: await contadores(env, usuario),
+  });
 }
 
 // ---------------- Publicações ----------------
@@ -58,7 +178,7 @@ async function telaPublicacoes(env, usuario, url) {
       const etiquetas = (ia?.etiquetas || []).map((e) => `<span class="tag">${esc(e)}</span>`).join("");
       const statusTag =
         p.status === "confirmada"
-          ? `<span class="tag laranja">confirmada</span>`
+          ? `<span class="tag ocre">confirmada</span>`
           : p.status === "sem_providencia"
           ? `<span class="tag">sem providência</span>`
           : "";
@@ -73,7 +193,7 @@ async function telaPublicacoes(env, usuario, url) {
               <label>Responsável<select name="responsavel">${opcoesUsuarios(usuarios, responsavelPadrao)}</select></label>
               <label>Prazo interno (sugerido)<input type="date" name="prazo_interno" value="${esc(prazoPadrao)}"></label>
               <label>Prazo legal (se souber)<input type="date" name="prazo_legal"></label>
-              <button class="laranja">Confirmar e criar tarefa</button>
+              <button class="ocre">Confirmar e criar tarefa</button>
             </form>
             <form class="linha" method="post" action="/publicacoes/${esc(p.id)}/sem-providencia">
               <button class="claro">Marcar como sem providência</button>
@@ -88,7 +208,7 @@ async function telaPublicacoes(env, usuario, url) {
       return `<div class="card ${p.sigiloso ? "sigiloso" : ""}">
         <div class="meta">${esc(formatarData(p.data_disponibilizacao))} (disponibilização) · publicação ${esc(formatarData(p.data_publicacao))}
           · <strong>${esc(p.tribunal)}</strong> · ${esc(p.orgao)}</div>
-        <div><strong>${esc(p.processo_mascara || p.processo)}</strong> · ${esc(p.classe)} · ${esc(p.tipo_comunicacao)}
+        <div><a href="/processos/${esc(p.processo)}"><strong>${esc(p.processo_mascara || p.processo)}</strong></a> · ${esc(p.classe)} · ${esc(p.tipo_comunicacao)}
           ${p.sigiloso ? '<span class="tag vermelha">sigiloso</span>' : ""} ${statusTag}</div>
         ${ia ? `<p>${esc(ia.resumo)}</p><div>${etiquetas}</div>
           <div class="meta">Sugestão da IA: <strong>${esc(sugerida)}</strong>${ia.motivo ? " · " + esc(ia.motivo) : ""}</div>` : ""}
@@ -101,7 +221,7 @@ async function telaPublicacoes(env, usuario, url) {
     })
     .join("");
 
-  const corpo = `<h1>Publicações</h1>
+  const corpo = `
     <div class="aviso">Prazos calculados pelo sistema são <strong>sugeridos</strong> e devem ser conferidos.
     Contagem em dias úteis a partir da data de publicação, com feriados de referência do TJSP e recesso de 20/12 a 20/01.</div>
     <div class="filtros">
@@ -112,7 +232,7 @@ async function telaPublicacoes(env, usuario, url) {
       ${ultima ? `Última busca: ${esc(ultima.inicio)} UTC · ${esc(ultima.resultado)}` : "Nenhuma busca feita ainda."}</span>
     </div>
     ${cards || '<p class="vazio">Nenhuma publicação nesta lista.</p>'}`;
-  return pagina({ titulo: "Publicações", usuario, ativo: "publicacoes", corpo });
+  return pagina({ titulo: "Publicações", subtitulo: "Captura diária do DJEN", usuario, ativo: "publicacoes", corpo, contadores: await contadores(env, usuario) });
 }
 
 async function confirmarPublicacao(env, usuario, id, form) {
@@ -169,6 +289,7 @@ async function classificarUma(env, usuario, id) {
     try {
       const r = await classificar(env, pub);
       await env.DB.prepare("UPDATE publicacoes SET ia_json = ?, ia_erro = NULL WHERE id = ?").bind(JSON.stringify(r), id).run();
+      await aplicarEtiquetas(env.DB, pub.processo, r.etiquetas);
     } catch (e) {
       await env.DB.prepare("UPDATE publicacoes SET ia_erro = ? WHERE id = ?").bind(String(e.message).slice(0, 300), id).run();
     }
@@ -224,7 +345,7 @@ async function telaKanban(env, usuario, url) {
             `<form method="post" action="/tarefas/${t.id}/mover"><input type="hidden" name="coluna" value="${esc(destino)}"><input type="hidden" name="volta" value="${esc(url.pathname + url.search)}"><button class="claro">${rotulo}</button></form>`;
           const aprovar =
             usuario.valida_pecas && t.exige_validacao && !t.aprovada_por && t.coluna === "Revisão"
-              ? `<form method="post" action="/tarefas/${t.id}/aprovar"><input type="hidden" name="volta" value="${esc(url.pathname + url.search)}"><button class="laranja">Aprovar peça</button></form>`
+              ? `<form method="post" action="/tarefas/${t.id}/aprovar"><input type="hidden" name="volta" value="${esc(url.pathname + url.search)}"><button class="ocre">Aprovar peça</button></form>`
               : "";
           return `<div class="tarefa ${classe}">
             <strong>${esc(t.peca || t.titulo)}</strong><br>
@@ -232,7 +353,7 @@ async function telaKanban(env, usuario, url) {
             <div class="meta">${esc(nomes[t.responsavel] || t.responsavel || "sem responsável")}
               ${t.prazo_interno ? ` · prazo interno ${esc(formatarData(t.prazo_interno))}` : ""}
               ${t.prazo_legal ? ` · legal ${esc(formatarData(t.prazo_legal))}` : ""}</div>
-            ${t.exige_validacao ? (t.aprovada_por ? '<span class="tag laranja">aprovada pelo Dr. Diego</span>' : '<span class="tag">valida Dr. Diego</span>') : ""}
+            ${t.exige_validacao ? (t.aprovada_por ? '<span class="tag ocre">aprovada pelo Dr. Diego</span>' : '<span class="tag">valida Dr. Diego</span>') : ""}
             ${t.observacoes ? `<div class="meta">${esc(t.observacoes)}</div>` : ""}
             <div class="acoes">
               ${podeMover && anterior ? mover(anterior, "← " + anterior) : ""}
@@ -262,15 +383,15 @@ async function telaKanban(env, usuario, url) {
           <label>Responsável<select name="responsavel">${opcoesUsuarios(usuarios, usuario.email)}</select></label>
           <label>${chave === "audiencias" ? "Data da audiência" : "Prazo interno"}<input type="date" name="prazo_interno"></label>
           <label>Observações<input name="observacoes" placeholder="opcional"></label>
-          <button class="laranja">Criar</button>
+          <button class="ocre">Criar</button>
         </form></details>`
       : "";
 
-  const corpo = `<h1>${esc(quadro.titulo)}</h1>
+  const corpo = `
     <div class="filtros">${filtro}</div>
     ${nova}
     <div class="kanban" style="grid-template-columns:repeat(${quadro.colunas.length},1fr)">${colunas}</div>`;
-  return pagina({ titulo: quadro.titulo, usuario, ativo: chave, corpo });
+  return pagina({ titulo: quadro.titulo, subtitulo: "Gestão kanban", usuario, ativo: chave, corpo, contadores: await contadores(env, usuario) });
 }
 
 async function moverTarefa(env, usuario, id, form) {
@@ -341,6 +462,16 @@ export default {
       if ((m = url.pathname.match(/^\/tarefas\/(\d+)\/mover$/))) return moverTarefa(env, usuario, Number(m[1]), form);
       if ((m = url.pathname.match(/^\/tarefas\/(\d+)\/aprovar$/))) return aprovarTarefa(env, usuario, Number(m[1]), form);
       if (url.pathname === "/tarefas") return criarTarefa(env, usuario, form);
+      if ((m = url.pathname.match(/^\/processos\/(\d+)\/editar$/))) {
+        if (!(ADMIN(usuario) || PODE_LER(usuario))) return paginaErro("Sem permissão.");
+        await editarProcesso(env, m[1], form);
+        return redirecionar(`/processos/${m[1]}`);
+      }
+      if ((m = url.pathname.match(/^\/processos\/(\d+)\/etiquetas$/))) {
+        if (!(ADMIN(usuario) || PODE_LER(usuario))) return paginaErro("Sem permissão.");
+        await salvarEtiquetas(env, m[1], form);
+        return redirecionar(`/processos/${m[1]}`);
+      }
       if (url.pathname === "/captura") {
         if (!ADMIN(usuario)) return paginaErro("Somente administradores.");
         await rodarCaptura(env, `manual: ${usuario.email}`, 5);
@@ -349,9 +480,26 @@ export default {
       return paginaErro("Ação não encontrada.", 404);
     }
 
-    if (url.pathname === "/" ) return redirecionar("/publicacoes");
+    if (url.pathname === "/") return telaInicio(env, usuario);
     if (url.pathname === "/publicacoes") return telaPublicacoes(env, usuario, url);
     if (url.pathname === "/kanban") return telaKanban(env, usuario, url);
+    if (url.pathname === "/processos") {
+      const corpo = await telaProcessos(env, url);
+      return pagina({ titulo: "Processos e casos", subtitulo: "Uma pasta por processo", usuario, ativo: "processos", corpo, contadores: await contadores(env, usuario) });
+    }
+    let mp;
+    if ((mp = url.pathname.match(/^\/processos\/(\d+)$/))) {
+      const usuarios = await listaUsuarios(env.DB);
+      const nomes = Object.fromEntries(usuarios.map((u) => [u.email, u.nome]));
+      const r = await telaProcesso(env, mp[1], nomes, ADMIN(usuario) || PODE_LER(usuario));
+      if (!r) return paginaErro("Processo não encontrado.", 404);
+      return pagina({ titulo: r.titulo, subtitulo: "Pasta do processo", usuario, ativo: "processos", corpo: r.corpo, contadores: await contadores(env, usuario) });
+    }
+    if (url.pathname === "/agenda") {
+      const usuarios = await listaUsuarios(env.DB);
+      const corpo = await telaAgenda(env, usuario, url, usuarios, hojeSP(), ADMIN(usuario));
+      return pagina({ titulo: "Agenda", subtitulo: "Prazos, tarefas e audiências", usuario, ativo: "agenda", corpo, contadores: await contadores(env, usuario) });
+    }
     return paginaErro("Página não encontrada.", 404);
   },
 
