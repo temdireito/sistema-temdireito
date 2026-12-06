@@ -67,15 +67,16 @@ export async function telaAdmin(env, msg = "") {
     </form></div>`;
   const pecas = await listarPecas(env.DB, true);
   const ativosU = results.filter((u) => u.ativo);
-  const optResp = (sel) => `<option value="leitor" ${sel === "leitor" ? "selected" : ""}>Quem confirmou a publicação</option>${ativosU
-    .map((u) => `<option value="${esc(u.email)}" ${u.email === sel ? "selected" : ""}>${esc(u.nome)}</option>`).join("")}`;
+  const optResp = (sel) => { const v = String(sel || "").split(",").map((x) => x.trim());
+    return `<option value="leitor" ${v.includes("leitor") ? "selected" : ""}>Quem confirmou a publicação</option>${ativosU
+    .map((u) => `<option value="${esc(u.email)}" ${v.includes(u.email) ? "selected" : ""}>${esc(u.nome)}</option>`).join("")}`; };
   const pendentes = pecas.filter((x) => x.pendente).length;
   const blocoPecas = `<div class="painel" id="pecas"><h2>Peças e providências dos prazos</h2>
-    <div class="sub">Lista usada na confirmação das publicações e pela IA. ${pendentes ? `<strong style="color:var(--alerta)">${pendentes} em suspenso</strong>, aguardando responsável e prazo do POP.` : ""}</div>
+    <div class="sub">Lista usada na confirmação das publicações e pela IA. Com mais de um responsável fixo, o sistema sugere quem tem menos prazos abertos; quem lê a publicação pode trocar. ${pendentes ? `<strong style="color:var(--alerta)">${pendentes} em suspenso</strong>, aguardando responsável e prazo do POP.` : ""}</div>
     ${pecas.map((x) => `<form class="linha" method="post" action="/admin/peca" style="margin:0;padding:6px 0;border-bottom:1px solid var(--linha);${x.ativo ? "" : "opacity:.5"}">
         <input type="hidden" name="original" value="${esc(x.nome)}">
         <label style="flex:1 1 240px">Peça<input name="nome" value="${esc(x.nome)}" required></label>
-        <label>Responsável<select name="responsavel">${optResp(x.responsavel)}</select></label>
+        <label title="Segure Ctrl para marcar mais de um">Responsáveis fixos<select name="responsavel" multiple size="3">${optResp(x.responsavel)}</select></label>
         <label style="width:110px">Prazo (dias úteis)<input type="number" min="0" max="60" name="dias" value="${x.dias ?? ""}" placeholder="informar"></label>
         <label style="flex-direction:row;align-items:center;gap:4px"><input type="checkbox" name="validacao" value="1" ${x.validacao ? "checked" : ""}>Valida Dr. Diego</label>
         ${x.pendente ? '<span class="tag vermelha">em suspenso</span>' : ""}
@@ -84,7 +85,7 @@ export async function telaAdmin(env, msg = "") {
       </form>`).join("")}
     <form class="linha" method="post" action="/admin/peca" style="margin-top:10px">
       <label style="flex:1">Nova peça ou providência<input name="nome" required placeholder="Ex.: Pedido de desconsideração da personalidade jurídica"></label>
-      <label>Responsável<select name="responsavel">${optResp("leitor")}</select></label>
+      <label title="Segure Ctrl para marcar mais de um">Responsáveis fixos<select name="responsavel" multiple size="3">${optResp("leitor")}</select></label>
       <label style="width:110px">Prazo (dias úteis)<input type="number" min="0" max="60" name="dias"></label>
       <label style="flex-direction:row;align-items:center;gap:4px"><input type="checkbox" name="validacao" value="1" checked>Valida Dr. Diego</label>
       <button class="ocre" name="acao" value="criar">Incluir</button>
@@ -210,7 +211,7 @@ export async function salvarPeca(env, form, usuario) {
   const original = String(form.get("original") || "");
   const diasTxt = String(form.get("dias") || "").trim();
   const dias = /^\d+$/.test(diasTxt) ? Number(diasTxt) : null;
-  const resp = String(form.get("responsavel") || "leitor");
+  const resp = form.getAll("responsavel").map(String).filter(Boolean).join(",") || "leitor";
   const validacao = form.get("validacao") ? 1 : 0;
   if (acao === "criar") {
     if (!nome) return "Informe o nome da peça.";

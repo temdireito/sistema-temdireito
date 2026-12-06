@@ -6,6 +6,7 @@ const JOAO = "joao.santanna@temdireito.com";
 const RAYANNY = "rayanny.aires@temdireito.com";
 const DIEGO = "juridico@temdireito.com";
 const VANESSA = "vanessabasilzanini@gmail.com";
+const MAYANE = "mayane.kern@temdireito.com";
 
 export const PECAS = [
   // 1º grau (seção 5)
@@ -24,7 +25,7 @@ export const PECAS = [
   { nome: "Contrarrazões de ED", responsavel: JOAO, dias: 2, validacao: true },
   { nome: "Agravo de Instrumento", responsavel: JOAO, dias: 5, validacao: true },
   { nome: "Contraminuta ao Agravo", responsavel: JOAO, dias: 5, validacao: true },
-  { nome: "Apelação", responsavel: JOAO, dias: 5, validacao: true },
+  { nome: "Apelação", responsavel: `${JOAO},${MAYANE}`, dias: 5, validacao: true },
   { nome: "Contrarrazões de Apelação", responsavel: JOAO, dias: 5, validacao: true },
   { nome: "Recurso Inominado", responsavel: JOAO, dias: 5, validacao: true },
   { nome: "Memoriais", responsavel: JOAO, dias: 5, validacao: true },

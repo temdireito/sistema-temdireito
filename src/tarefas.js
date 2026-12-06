@@ -64,7 +64,7 @@ export const ehFinal = (t) => QUADROS[t.quadro] && t.coluna === QUADROS[t.quadro
 function podeEditarTarefa(usuario, t) {
   return ["admin", "advogado"].includes(usuario.papel) || t.responsavel === usuario.email;
 }
-const podeReatribuir = (usuario) => ["admin", "advogado"].includes(usuario.papel);
+const podeReatribuir = (usuario) => ["admin", "advogado"].includes(usuario.papel) || usuario.le_publicacoes === 1;
 
 const DIAS = ["dom", "seg", "ter", "qua", "qui", "sex", "sáb"];
 function dataLonga(d) {
@@ -307,7 +307,7 @@ export async function alterarTarefa(env, usuario, id, form) {
     await env.DB.prepare("UPDATE tarefas SET quadro = ?, coluna = ?, concluida_em = NULL WHERE id = ?").bind(novo, QUADROS[novo].colunas[0], id).run();
     await ev("alterou", "quadro", `${quadro.titulo} → ${QUADROS[novo].titulo}`);
   } else if (acao === "responsavel") {
-    if (!podeReatribuir(usuario)) return "Somente administradores e advogados reatribuem tarefas.";
+    if (!podeReatribuir(usuario)) return "Somente administradores, advogados e quem lê as publicações reatribuem tarefas.";
     const novo = String(form.get("responsavel") || "");
     const u = await env.DB.prepare("SELECT email, nome FROM usuarios WHERE email = ? AND ativo = 1").bind(novo).first();
     if (!u || novo === t.responsavel) return null;

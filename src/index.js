@@ -180,6 +180,11 @@ async function telaPublicacoes(env, usuario, url) {
   const usuarios = await listaUsuarios(env.DB);
   const podeLer = PODE_LER(usuario);
   const pecas = await listarPecas(env.DB);
+  // Carga atual de prazos abertos por pessoa, para sugerir o fixo com a pauta mais leve.
+  const { results: cargaR } = await env.DB.prepare(`SELECT responsavel r, COUNT(*) n FROM tarefas WHERE quadro = 'prazos' AND coluna != 'Protocolado' GROUP BY 1`).all();
+  const carga = Object.fromEntries(cargaR.map((x) => [x.r, x.n]));
+  const nomesU = Object.fromEntries(usuarios.map((u) => [u.email, u.nome]));
+  const fixos = (regra) => String(regra?.responsavel || "").split(",").map((e) => e.trim()).filter(Boolean);
   const datalistPecas = `<datalist id="lista-pecas">${[...pecas.map((x) => x.nome), SEM_PROVIDENCIA, VERIFICAR_SIGILOSO].map((n) => `<option value="${esc(n)}"></option>`).join("")}</datalist>`;
 
   const cards = results
@@ -187,7 +192,9 @@ async function telaPublicacoes(env, usuario, url) {
       const ia = p.ia_json ? JSON.parse(p.ia_json) : null;
       const sugerida = ia?.peca_sugerida || "";
       const regra = regraDaPeca(sugerida, pecas);
-      const responsavelPadrao = regra ? (regra.responsavel === "leitor" ? usuario.email : regra.responsavel) : usuario.email;
+      const lista = fixos(regra).map((e) => (e === "leitor" ? usuario.email : e)).filter((e) => nomesU[e]);
+      const responsavelPadrao = lista.length ? [...lista].sort((a, b) => (carga[a] || 0) - (carga[b] || 0))[0] : usuario.email;
+      const dicaFixos = lista.length ? `Fixo(s) no POP: ${lista.map((e) => `${esc(nomesU[e])} (${carga[e] || 0} abertos)`).join(", ")}. Pode trocar para adequar a pauta.` : "";
       const prazoPadrao = regra && regra.dias && p.data_publicacao ? somarDiasUteis(p.data_publicacao, regra.dias, feriados) : "";
       const etiquetas = (ia?.etiquetas || []).map((e) => `<span class="tag">${esc(e)}</span>`).join("");
       const statusTag =
@@ -201,7 +208,7 @@ async function telaPublicacoes(env, usuario, url) {
         p.status === "nova" && podeLer
           ? `<form class="linha" method="post" action="/publicacoes/${esc(p.id)}/confirmar">
               <label style="flex:1 1 280px">Peça / providência<input name="peca" list="lista-pecas" value="${esc(sugerida)}" required placeholder="Escolha da lista ou digite uma nova peça"></label>
-              <label>Responsável<select name="responsavel">${opcoesUsuarios(usuarios, responsavelPadrao)}</select></label>
+              <label title="${dicaFixos}">Responsável<select name="responsavel">${opcoesUsuarios(usuarios, responsavelPadrao)}</select>${dicaFixos ? `<span class="meta" style="font-size:11px;max-width:260px">${dicaFixos}</span>` : ""}</label>
               <label>Prazo legal (fatal)<input type="date" name="prazo_legal"></label>
               <label>Protocolar até (sugerido)<input type="date" name="prazo_interno" value="${esc(prazoPadrao)}" title="Com prazo legal, o sistema ajusta para o dia útil anterior"></label>
               <button class="ocre">Confirmar e criar tarefa</button>

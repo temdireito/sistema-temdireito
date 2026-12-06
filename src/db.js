@@ -226,6 +226,9 @@ export async function garantirEsquema(db) {
     ...PECAS.map((p, i) => insPeca.bind(p.nome, p.responsavel, p.dias, p.validacao ? 1 : 0, i * 10, 0)),
     ...PECAS_NOVAS.map((n, i) => insPeca.bind(n, "leitor", null, 1, 400 + i, 1)),
   ]);
+  // Apelação: João e Mayane como fixos (só se ninguém alterou a regra ainda).
+  await db.prepare("UPDATE pecas SET responsavel = ? WHERE nome = 'Apelação' AND responsavel = ?")
+    .bind(PECAS.find((p) => p.nome === "Apelação").responsavel, PECAS.find((p) => p.nome === "Apelação").responsavel.split(",")[0]).run();
   const insEtiqueta = db.prepare("INSERT OR IGNORE INTO etiquetas (nome, cor) VALUES (?, ?)");
   const ETIQUETAS_INICIAIS = [
     ["liminar deferida", "roxo"], ["liminar indeferida", "vermelha"], ["multa fixada", "ocre"],
