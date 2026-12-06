@@ -96,6 +96,27 @@ const ICONES = {
   inicio: "▦", publicacoes: "▤", processos: "▣", clientes: "◉", agenda: "▥", admin: "⚙", prazos: "◫", iniciais: "✎", audiencias: "◷",
 };
 
+// Página compacta, sem menu, para abrir dentro da janela sobreposta.
+export function paginaModal({ titulo, corpo }) {
+  return new Response(
+    `<!DOCTYPE html><html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>${esc(titulo)}</title>
+<link href="https://fonts.googleapis.com/css2?family=EB+Garamond:ital@1&family=Ubuntu:wght@300;400;500&display=swap" rel="stylesheet">
+<style>${CSS}body{display:block;background:#fff}main{padding:18px 22px}</style></head><body>
+<main>${titulo ? `<h1 style="font-size:20px;margin:0 0 12px">${esc(titulo)}</h1>` : ""}${corpo}</main></body></html>`,
+    { headers: { "content-type": "text/html; charset=utf-8" } }
+  );
+}
+
+const SCRIPT_MODAL = `<dialog id="janela" style="border:0;border-radius:12px;padding:0;width:min(920px,94vw);height:min(86vh,900px);box-shadow:0 20px 60px rgba(8,51,67,.35)">
+<div style="display:flex;justify-content:flex-end;padding:6px 8px;background:var(--azul)"><button type="button" onclick="document.getElementById('janela').close()" style="padding:4px 12px">Fechar ✕</button></div>
+<iframe id="janela-frame" allow="clipboard-write" style="border:0;width:100%;height:calc(100% - 40px)"></iframe></dialog>
+<script>
+document.addEventListener("click",function(e){var a=e.target.closest("a[href^='/tarefas/']");if(!a||a.target||e.ctrlKey||e.metaKey)return;e.preventDefault();
+var u=a.getAttribute("href");document.getElementById("janela-frame").src=u+(u.indexOf("?")>-1?"&":"?")+"modal=1";document.getElementById("janela").showModal();});
+document.getElementById("janela").addEventListener("close",function(){document.getElementById("janela-frame").src="about:blank";location.reload();});
+</script>`;
+
 export function pagina({ titulo, subtitulo = "", usuario, ativo, corpo, contadores = {} }) {
   const link = (href, nome, chave, badge) =>
     `<a href="${href}" class="${ativo === chave ? "ativo" : ""}"><span>${ICONES[chave] || ""}</span>${nome}${
@@ -119,13 +140,15 @@ export function pagina({ titulo, subtitulo = "", usuario, ativo, corpo, contador
   ${link("/kanban?quadro=prazos", "Prazos", "prazos", contadores.atrasadas)}
   ${link("/kanban?quadro=iniciais", "Iniciais", "iniciais")}
   ${link("/kanban?quadro=audiencias", "Audiências", "audiencias")}
+  ${link("/kanban?quadro=tarefas", "Tarefas", "tarefas")}
   ${usuario?.papel === "admin" ? `<div class="secao">Escritório</div>${link("/admin", "Administração", "admin")}` : ""}
-  <div class="rodape">${usuario ? `${esc(usuario.nome)}<br>${esc(rotuloPerfil(usuario.papel))}` : ""}</div>
+  <div class="rodape">${usuario ? `<a href="/conta" style="color:#fff;text-decoration:none">⚙️ ${esc(usuario.nome)}</a><br>${esc(rotuloPerfil(usuario.papel))}
+    <div style="margin-top:8px;display:flex;gap:10px"><a href="/conta" style="color:#b9c6cb">Minha conta</a><a href="/cdn-cgi/access/logout" style="color:var(--ocre)">Sair</a></div>` : ""}</div>
 </nav>
 <div class="conteudo">
   <div class="topo"><h1>${esc(titulo)}</h1>${subtitulo ? `<span class="sub">${esc(subtitulo)}</span>` : ""}</div>
   <main>${corpo}</main>
-</div></body></html>`,
+</div>${SCRIPT_MODAL}</body></html>`,
     { headers: { "content-type": "text/html; charset=utf-8" } }
   );
 }

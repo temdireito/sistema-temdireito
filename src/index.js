@@ -12,14 +12,15 @@ import {
   regraDaPeca,
   somarDiasUteis,
 } from "./pop.js";
-import { esc, pagina, paginaErro, redirecionar } from "./ui.js";
+import { esc, pagina, paginaErro, paginaModal, redirecionar } from "./ui.js";
 import {
   adicionarIncidente, aplicarEtiquetas, criarAtividade, criarHistorico, criarPasta, definirCliente, desvincular,
   editarProcesso, encerrar, reabrir, salvarEtiquetas, soDigitos, telaProcesso, telaProcessos, vincularPrincipal,
 } from "./processos.js";
 import { criarCliente, editarCliente, nomeDoAutor, telaCliente, telaClientes, vincularAutomatico } from "./clientes.js";
-import { telaAgenda } from "./agenda.js";
-import { salvarEtiquetaAdmin, salvarUsuario, sincronizarCloudflare, telaAdmin } from "./admin.js";
+import { relatorioAgenda, telaAgenda } from "./agenda.js";
+import { alterarTarefa, baixarArquivo, comentar, itemTarefa, telaTarefa } from "./tarefas.js";
+import { rotuloPerfil, salvarEtiquetaAdmin, salvarUsuario, sincronizarCloudflare, telaAdmin } from "./admin.js";
 
 const PODE_LER = (u) => u.le_publicacoes === 1 || u.papel === "admin";
 const ADMIN = (u) => u.papel === "admin";
@@ -123,7 +124,7 @@ async function telaInicio(env, usuario) {
   const listaProx = proximas
     .map((t) => {
       const cl = t.prazo_interno && t.prazo_interno < hoje ? "atrasada" : t.prazo_interno === hoje ? "hoje" : "";
-      return `<div class="item ${cl}"><strong>${esc(t.peca || t.titulo)}</strong> · ${esc(t.processo || "")}
+      return `<div class="item ${cl}"><a href="/tarefas/${t.id}"><strong>${esc(t.peca || t.titulo)}</strong></a> · ${esc(t.processo || "")}
         <div class="quando">${t.prazo_interno ? "Prazo interno " + esc(formatarData(t.prazo_interno)) : "Sem prazo"} · ${esc(nomes[t.responsavel] || "")} · ${esc(t.coluna)}</div></div>`;
     })
     .join("");
@@ -354,7 +355,7 @@ async function telaKanban(env, usuario, url) {
               ? `<form method="post" action="/tarefas/${t.id}/aprovar"><input type="hidden" name="volta" value="${esc(url.pathname + url.search)}"><button class="ocre">Aprovar peça</button></form>`
               : "";
           return `<div class="tarefa ${classe}">
-            <strong>${esc(t.peca || t.titulo)}</strong><br>
+            <a href="/tarefas/${t.id}" style="text-decoration:none"><strong>${esc(t.peca || t.titulo)}</strong></a><br>
             ${esc(t.processo || "")}
             <div class="meta">${esc(nomes[t.responsavel] || t.responsavel || "sem responsável")}
               ${t.prazo_interno ? ` · prazo interno ${esc(formatarData(t.prazo_interno))}` : ""}
@@ -429,20 +430,26 @@ async function aprovarTarefa(env, usuario, id, form) {
 }
 
 async function criarTarefa(env, usuario, form) {
-  const chave = QUADROS[form.get("quadro")] ? String(form.get("quadro")) : "prazos";
-  if (chave === "prazos" && !EDITOR(usuario)) return paginaErro("Tarefas de prazo nascem das publicações.");
+  const chave = QUADROS[form.get("quadro")] ? String(form.get("quadro")) : "tarefas";
+  const volta = String(form.get("volta") || "");
+  const destino = volta.startsWith("/") && !volta.startsWith("//") ? volta : `/kanban?quadro=${chave}`;
+  if (chave === "prazos" && !EDITOR(usuario)) return paginaErro("Somente quem lê publicações ou os advogados abrem prazos.");
   const titulo = String(form.get("titulo") || "").trim();
-  if (!titulo) return redirecionar(`/kanban?quadro=${chave}`);
+  if (!titulo) return redirecionar(destino);
+  const data = (k) => (/^\d{4}-\d{2}-\d{2}$/.test(form.get(k) || "") ? String(form.get(k)) : null);
+  const hora = /^\d{2}:\d{2}$/.test(form.get("hora") || "") ? String(form.get("hora")) : null;
+  // Estagiário só cria para si; admin e advogado atribuem a qualquer um.
+  const responsavel = ["admin", "advogado"].includes(usuario.papel) ? String(form.get("responsavel") || usuario.email) : usuario.email;
+  const validacao = chave === "prazos" && form.get("exige_validacao") ? 1 : 0;
   const res = await env.DB.prepare(
-    `INSERT INTO tarefas (quadro, coluna, titulo, peca, processo, responsavel, prazo_interno, observacoes, criada_por)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
+    `INSERT INTO tarefas (quadro, coluna, titulo, peca, processo, responsavel, prazo_interno, hora, prazo_legal, exige_validacao, observacoes, criada_por)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
   )
-    .bind(chave, QUADROS[chave].colunas[0], titulo, titulo, String(form.get("processo") || "") || null,
-      String(form.get("responsavel") || usuario.email), String(form.get("prazo_interno") || "") || null,
-      String(form.get("observacoes") || "") || null, usuario.email)
+    .bind(chave, QUADROS[chave].colunas[0], titulo, titulo, String(form.get("processo") || "").trim() || null, responsavel,
+      data("prazo_interno"), hora, data("prazo_legal"), validacao, String(form.get("observacoes") || "").trim() || null, usuario.email)
     .run();
   await registrarEvento(env.DB, res.meta.last_row_id, usuario.email, "criada", null, QUADROS[chave].colunas[0]);
-  return redirecionar(`/kanban?quadro=${chave}`);
+  return redirecionar(destino);
 }
 
 // ---------------- Roteador ----------------
@@ -476,6 +483,17 @@ export default {
       if ((m = url.pathname.match(/^\/publicacoes\/([^/]+)\/classificar$/))) return classificarUma(env, usuario, m[1]);
       if ((m = url.pathname.match(/^\/tarefas\/(\d+)\/mover$/))) return moverTarefa(env, usuario, Number(m[1]), form);
       if ((m = url.pathname.match(/^\/tarefas\/(\d+)\/aprovar$/))) return aprovarTarefa(env, usuario, Number(m[1]), form);
+      if ((m = url.pathname.match(/^\/tarefas\/(\d+)\/comentar$/))) {
+        const erro = await comentar(env, usuario, Number(m[1]), form);
+        if (erro) return paginaErro(erro, 400);
+        return redirecionar(`/tarefas/${m[1]}?aba=comentarios${form.get("modal") ? "&modal=1" : ""}`);
+      }
+      if ((m = url.pathname.match(/^\/tarefas\/(\d+)\/(alterar|item)$/))) {
+        const erro = m[2] === "alterar" ? await alterarTarefa(env, usuario, Number(m[1]), form) : await itemTarefa(env, usuario, Number(m[1]), form);
+        if (erro) return paginaErro(erro, 400);
+        const volta = String(form.get("volta") || "");
+        return redirecionar(volta.startsWith(`/tarefas/${m[1]}`) ? volta : `/tarefas/${m[1]}`);
+      }
       if (url.pathname === "/tarefas") return criarTarefa(env, usuario, form);
       const volta = String(form.get("volta") || "");
       const editor = EDITOR(usuario);
@@ -555,6 +573,20 @@ export default {
       if (!r) return paginaErro("Processo não encontrado.", 404);
       return pagina({ titulo: r.titulo, subtitulo: "Pasta do processo", usuario, ativo: "processos", corpo: r.corpo, contadores: await contadores(env, usuario) });
     }
+    if ((mp = url.pathname.match(/^\/tarefas\/(\d+)$/))) {
+      const usuarios = await listaUsuarios(env.DB);
+      const nomes = Object.fromEntries(usuarios.map((u) => [u.email, u.nome]));
+      const modal = url.searchParams.get("modal") === "1";
+      const r = await telaTarefa(env, usuario, Number(mp[1]), url.searchParams.get("aba") || "atividades", nomes, modal, hojeSP());
+      if (r.erro) return paginaErro(r.erro, 404);
+      if (modal) return paginaModal({ titulo: "", corpo: r.corpo });
+      return pagina({ titulo: r.rotulo, subtitulo: "Prazo ou tarefa", usuario, ativo: "prazos", corpo: r.corpo, contadores: await contadores(env, usuario) });
+    }
+    if ((mp = url.pathname.match(/^\/arquivos\/(\d+)$/))) {
+      const r = await baixarArquivo(env, usuario, Number(mp[1]));
+      if (r === "proibido") return paginaErro("Sem permissão para este arquivo.");
+      return r || paginaErro("Arquivo não encontrado.", 404);
+    }
     if (url.pathname === "/admin") {
       if (!ADMIN(usuario)) return paginaErro("Somente administradores.");
       const corpo = await telaAdmin(env, (url.searchParams.get("msg") || "").slice(0, 300));
@@ -569,9 +601,30 @@ export default {
       if (!r) return paginaErro("Cliente não encontrado.", 404);
       return pagina({ titulo: r.titulo, subtitulo: "Ficha do cliente", usuario, ativo: "clientes", corpo: r.corpo, contadores: await contadores(env, usuario) });
     }
+    if (url.pathname === "/conta") {
+      const corpo = `<div class="painel"><h2>Minha conta</h2>
+        <dl class="dados" style="display:grid;grid-template-columns:170px 1fr;gap:8px 12px">
+          <dt>Nome</dt><dd>${esc(usuario.nome)}</dd>
+          <dt>E-mail de acesso</dt><dd>${esc(usuario.email)}</dd>
+          <dt>Perfil</dt><dd>${esc(rotuloPerfil(usuario.papel))}</dd>
+          <dt>Lê publicações</dt><dd>${usuario.le_publicacoes ? "sim" : "não"}</dd>
+          <dt>Valida peças</dt><dd>${usuario.valida_pecas ? "sim" : "não"}</dd>
+        </dl>
+        <p class="meta" style="margin-top:14px">Para entrar, acesse o endereço do sistema, informe este e-mail e digite o código de 6 dígitos que chega na caixa de entrada. Não há senha.
+        ${ADMIN(usuario) ? "Nome, perfil e permissões da equipe são alterados em Administração." : "Para alterar nome ou perfil, fale com um administrador."}</p>
+        <div class="filtros" style="margin-top:12px">${ADMIN(usuario) ? '<a href="/admin">Administração</a>' : ""}
+          <a href="/cdn-cgi/access/logout" style="background:var(--alerta);color:#fff;border-color:var(--alerta)">Sair do sistema</a></div></div>`;
+      return pagina({ titulo: "Minha conta", subtitulo: "Dados de acesso e saída", usuario, ativo: "conta", corpo, contadores: await contadores(env, usuario) });
+    }
+    if (url.pathname === "/agenda/relatorio") {
+      const usuarios = await listaUsuarios(env.DB);
+      const r = await relatorioAgenda(env, usuario, url, usuarios, hojeSP(), ADMIN(usuario));
+      if (r instanceof Response) return r;
+      return pagina({ titulo: "Relatório da agenda", subtitulo: r.subtitulo, usuario, ativo: "agenda", corpo: r.corpo, contadores: await contadores(env, usuario) });
+    }
     if (url.pathname === "/agenda") {
       const usuarios = await listaUsuarios(env.DB);
-      const corpo = await telaAgenda(env, usuario, url, usuarios, hojeSP(), ADMIN(usuario));
+      const corpo = await telaAgenda(env, usuario, url, usuarios, hojeSP(), ADMIN(usuario), EDITOR(usuario));
       return pagina({ titulo: "Agenda", subtitulo: "Prazos, tarefas e audiências", usuario, ativo: "agenda", corpo, contadores: await contadores(env, usuario) });
     }
     return paginaErro("Página não encontrada.", 404);

@@ -161,7 +161,7 @@ const TIPOS_ATIVIDADE = {
   audiencia: { rotulo: "Audiência", quadro: "audiencias", coluna: "Agendada" },
   evento: { rotulo: "Evento", quadro: "eventos", coluna: "Agendado" },
 };
-const FINAIS_PASTA = ["Protocolado", "Distribuída", "Realizada", "Realizado"];
+const FINAIS_PASTA = ["Protocolado", "Distribuída", "Realizada", "Realizado", "Concluída"];
 const ROTULO_QUADRO = { prazos: "PRAZO", iniciais: "INICIAL", audiencias: "AUDIÊNCIA", eventos: "EVENTO" };
 
 const CSS_PASTA = `
@@ -306,7 +306,7 @@ export async function telaProcesso(env, numero, usuarios, usuario, podeEditar, a
     const atrasada = !feita && t.prazo_interno && t.prazo_interno < hoje;
     return `<div class="ativ ${feita ? "feita" : ""} ${atrasada ? "atrasada" : ""}">
       <div class="tipo">${esc(ROTULO_QUADRO[t.quadro] || "TAREFA")}${t.tipo === "tarefa" ? "<br>TAREFA" : ""}</div>
-      <div><strong>${t.prazo_interno ? esc(formatarData(t.prazo_interno)) + (t.hora ? " " + esc(t.hora) : "") + " · " : ""}${esc(t.peca || t.titulo)}</strong>
+      <div><a href="/tarefas/${t.id}" style="text-decoration:none"><strong>${t.prazo_interno ? esc(formatarData(t.prazo_interno)) + (t.hora ? " " + esc(t.hora) : "") + " · " : ""}${esc(t.peca || t.titulo)}</strong></a>
         <div class="meta">${esc(nomes[t.responsavel] || "")} · ${esc(t.coluna)}${atrasada ? " · atrasada" : ""}${t.exige_validacao ? (t.aprovada_por ? " · aprovada" : " · valida o sócio") : ""}</div></div></div>`;
   };
 

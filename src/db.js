@@ -106,6 +106,45 @@ const ESQUEMA = [
     cor TEXT NOT NULL DEFAULT 'padrao',   -- padrao | ocre | roxo | vermelha | azul
     criada_em TEXT NOT NULL DEFAULT (datetime('now'))
   )`,
+  `CREATE TABLE IF NOT EXISTS tarefa_itens (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    tarefa_id INTEGER NOT NULL,
+    tipo TEXT NOT NULL,               -- atividade | checklist
+    texto TEXT NOT NULL,
+    responsavel TEXT,
+    data TEXT,
+    feito INTEGER NOT NULL DEFAULT 0,
+    feito_por TEXT,
+    feito_em TEXT,
+    criado_por TEXT,
+    criado_em TEXT NOT NULL DEFAULT (datetime('now'))
+  )`,
+  `CREATE INDEX IF NOT EXISTS idx_itens_tarefa ON tarefa_itens(tarefa_id)`,
+  `CREATE TABLE IF NOT EXISTS comentarios (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    tarefa_id INTEGER NOT NULL,
+    usuario TEXT,
+    texto TEXT,
+    arquivo_id INTEGER,
+    para_validacao INTEGER NOT NULL DEFAULT 0,
+    criado_em TEXT NOT NULL DEFAULT (datetime('now'))
+  )`,
+  `CREATE INDEX IF NOT EXISTS idx_coment_tarefa ON comentarios(tarefa_id)`,
+  `CREATE TABLE IF NOT EXISTS arquivos (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    nome TEXT NOT NULL,
+    tipo TEXT,
+    tamanho INTEGER,
+    partes INTEGER NOT NULL DEFAULT 1,
+    usuario TEXT,
+    criado_em TEXT NOT NULL DEFAULT (datetime('now'))
+  )`,
+  `CREATE TABLE IF NOT EXISTS arquivo_partes (
+    arquivo_id INTEGER NOT NULL,
+    ordem INTEGER NOT NULL,
+    dados BLOB NOT NULL,
+    PRIMARY KEY (arquivo_id, ordem)
+  )`,
   `CREATE TABLE IF NOT EXISTS feriados (
     data TEXT PRIMARY KEY,
     descricao TEXT NOT NULL
@@ -200,6 +239,7 @@ export async function garantirEsquema(db) {
     "ALTER TABLE processos ADD COLUMN criado_por TEXT",
     "ALTER TABLE tarefas ADD COLUMN tipo TEXT",
     "ALTER TABLE tarefas ADD COLUMN hora TEXT",
+    "ALTER TABLE tarefas ADD COLUMN etiquetas TEXT NOT NULL DEFAULT '[]'",
   ];
   for (const sql of colunasNovas) {
     try {
