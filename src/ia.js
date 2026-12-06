@@ -99,7 +99,7 @@ ${String(pub.texto || "").slice(0, 12000)}
     },
     body: JSON.stringify({
       model: env.MODELO_RESUMO,
-      max_tokens: 1100,
+      max_tokens: 4000,
       system: INSTRUCOES,
       messages: [{ role: "user", content: conteudo }],
     }),
@@ -156,7 +156,7 @@ export async function extrairDecisao(env, pub) {
     method: "POST",
     headers: { "x-api-key": env.ANTHROPIC_API_KEY, "anthropic-version": "2023-06-01", "content-type": "application/json" },
     body: JSON.stringify({
-      model: env.MODELO_RESUMO, max_tokens: 400, system: INSTRUCOES_JUR,
+      model: env.MODELO_RESUMO, max_tokens: 1500, system: INSTRUCOES_JUR,
       messages: [{ role: "user", content: `Órgão: ${pub.orgao || ""}\nClasse: ${pub.classe || ""}\n<publicacao>\n${String(pub.texto || "").slice(0, 10000)}\n</publicacao>` }],
     }),
   });

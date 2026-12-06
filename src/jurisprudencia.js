@@ -117,7 +117,7 @@ export async function pesquisar(env, usuario, form) {
   }
   if (!termos) {
     try {
-      const t = await chamarIA(env, SIS_TERMOS, pergunta, 300);
+      const t = await chamarIA(env, SIS_TERMOS, pergunta, 800);
       termos = String(t.termos || "").slice(0, 200);
       if (!tipos.length && Array.isArray(t.tipos)) tipos = t.tipos.map(String).filter((x) => TIPOS[x]);
     } catch (e) {
@@ -131,7 +131,7 @@ export async function pesquisar(env, usuario, form) {
   const errosIA = [];
   const classif = julgados.length ? await emLotes(julgados, 10, async (lote) => {
     const conteudo = `Pergunta: ${pergunta}\n\n` + lote.map(([i, j]) => `<julgado i="${i}" tipo="${j.tipo}" classe="${j.classe}">\n${j.texto.slice(0, 2200)}\n</julgado>`).join("\n");
-    try { return (await chamarIA(env, SIS_CLASSIFICA, conteudo, 3000)).itens || []; } catch (e) { errosIA.push(e.message); return []; }
+    try { return (await chamarIA(env, SIS_CLASSIFICA, conteudo, 6000)).itens || []; } catch (e) { errosIA.push(e.message); return []; }
   }) : [];
   for (const c of classif) if (julgados[c.i]) Object.assign(julgados[c.i], { favor: c.favor, recurso: c.recurso, multa_diaria: c.multa_diaria, dano_moral: c.dano_moral, tese: c.tese, fundamento: c.fundamento, responde: c.responde });
 
@@ -139,7 +139,7 @@ export async function pesquisar(env, usuario, form) {
   const relevantes = julgados.filter((j) => j.responde !== false);
   if (relevantes.length) {
     const conteudo = `Pergunta: ${pergunta}\n\n` + relevantes.slice(0, 40).map((j) => `<julgado processo="${j.processo}" tipo="${j.tipo}" data="${j.data}" relator="${j.relator}" favor="${j.favor || ""}">\nTese: ${j.tese || ""}\nFundamento: ${j.fundamento || ""}\n${j.texto.slice(0, 700)}\n</julgado>`).join("\n");
-    try { sintese = await chamarIA(env, SIS_SINTESE, conteudo, 1500); } catch (e) { sintese.sintese = `Síntese indisponível (${e.message}).`; }
+    try { sintese = await chamarIA(env, SIS_SINTESE, conteudo, 3000); } catch (e) { sintese.sintese = `Síntese indisponível (${e.message}).`; }
     // Remove da síntese qualquer número de processo que não veio da busca.
     const validos = new Set(julgados.map((j) => j.processo));
     sintese.sintese = String(sintese.sintese || "").replace(/\d{7}-\d{2}\.\d{4}\.\d\.\d{2}\.\d{4}/g, (n) => (validos.has(n) ? n : "[número não confirmado removido]"));
