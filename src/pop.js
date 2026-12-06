@@ -44,8 +44,20 @@ export const PECAS = [
 export const SEM_PROVIDENCIA = "Sem providência (apenas ciência)";
 export const VERIFICAR_SIGILOSO = "Verificar teor no sistema do tribunal (sigiloso)";
 
-export function regraDaPeca(nome) {
-  return PECAS.find((p) => p.nome === nome) || null;
+// Peças incluídas a pedido do escritório, com regra (responsável e prazo) ainda a definir no POP.
+export const PECAS_NOVAS = [
+  "Recurso Especial", "Agravo em Recurso Especial", "Agravo Interno", "Recurso Extraordinário", "Agravo em Recurso Extraordinário",
+  "Contrarrazões de Recurso Especial", "Contraminuta de Agravo Interno", "Pedido de Penhora", "Petição simples / manifestação",
+];
+
+// Lista viva de peças (tabela pecas). Inclui as criadas pela equipe, mesmo pendentes de regra.
+export async function listarPecas(db, todas = false) {
+  const { results } = await db.prepare(`SELECT * FROM pecas ${todas ? "" : "WHERE ativo = 1"} ORDER BY ordem, nome`).all();
+  return results.map((r) => ({ ...r, validacao: !!r.validacao }));
+}
+
+export function regraDaPeca(nome, lista = PECAS) {
+  return lista.find((p) => p.nome === nome) || null;
 }
 
 export const ROTULO_QUADRO = { prazos: "Prazo", iniciais: "Inicial", audiencias: "Audiência", eventos: "Evento", tarefas: "Tarefa" };

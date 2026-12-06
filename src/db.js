@@ -1,3 +1,4 @@
+import { PECAS, PECAS_NOVAS } from "./pop.js";
 // Estrutura do banco D1 e dados iniciais.
 // As tabelas são criadas na primeira requisição (CREATE TABLE IF NOT EXISTS),
 // para não depender de comando manual de migração.
@@ -106,6 +107,17 @@ const ESQUEMA = [
     cor TEXT NOT NULL DEFAULT 'padrao',   -- padrao | ocre | roxo | vermelha | azul
     criada_em TEXT NOT NULL DEFAULT (datetime('now'))
   )`,
+  `CREATE TABLE IF NOT EXISTS pecas (
+    nome TEXT PRIMARY KEY,
+    responsavel TEXT,                 -- e-mail ou "leitor"
+    dias INTEGER,
+    validacao INTEGER NOT NULL DEFAULT 0,
+    ativo INTEGER NOT NULL DEFAULT 1,
+    pendente INTEGER NOT NULL DEFAULT 0,  -- criada pela equipe, regra a definir
+    ordem INTEGER NOT NULL DEFAULT 500,
+    criado_por TEXT,
+    criado_em TEXT NOT NULL DEFAULT (datetime('now'))
+  )`,
   `CREATE TABLE IF NOT EXISTS tarefa_itens (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     tarefa_id INTEGER NOT NULL,
@@ -209,6 +221,11 @@ export async function garantirEsquema(db) {
   const insUsuario = db.prepare(
     "INSERT OR IGNORE INTO usuarios (email, nome, papel, le_publicacoes, valida_pecas) VALUES (?, ?, ?, ?, ?)"
   );
+  const insPeca = db.prepare("INSERT OR IGNORE INTO pecas (nome, responsavel, dias, validacao, ordem, pendente) VALUES (?, ?, ?, ?, ?, ?)");
+  await db.batch([
+    ...PECAS.map((p, i) => insPeca.bind(p.nome, p.responsavel, p.dias, p.validacao ? 1 : 0, i * 10, 0)),
+    ...PECAS_NOVAS.map((n, i) => insPeca.bind(n, "leitor", null, 1, 400 + i, 1)),
+  ]);
   const insEtiqueta = db.prepare("INSERT OR IGNORE INTO etiquetas (nome, cor) VALUES (?, ?)");
   const ETIQUETAS_INICIAIS = [
     ["liminar deferida", "roxo"], ["liminar indeferida", "vermelha"], ["multa fixada", "ocre"],

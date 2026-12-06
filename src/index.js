@@ -3,7 +3,7 @@ import { usuarioLogado } from "./auth.js";
 import { capturarDjen } from "./djen.js";
 import { classificar, classificarPendentes } from "./ia.js";
 import {
-  PECAS,
+  listarPecas,
   QUADROS,
   SEM_PROVIDENCIA,
   VERIFICAR_SIGILOSO,
@@ -24,7 +24,8 @@ import { relatorioAgenda, telaAgenda } from "./agenda.js";
 import { alterarTarefa, baixarArquivo, comentar, itemTarefa, telaTarefa } from "./tarefas.js";
 import { preencherPartesEClientes } from "./partes.js";
 import { telaIndicadores } from "./indicadores.js";
-import { rotuloPerfil, salvarEtiquetaAdmin, salvarUsuario, sincronizarCloudflare, telaAdmin } from "./admin.js";
+import { importarAstrea, lerPlanilha } from "./importar.js";
+import { rotuloPerfil, salvarPeca, salvarEtiquetaAdmin, salvarUsuario, sincronizarCloudflare, telaAdmin } from "./admin.js";
 
 const PODE_LER = (u) => u.le_publicacoes === 1 || u.papel === "admin";
 const ADMIN = (u) => u.papel === "admin";
@@ -178,12 +179,14 @@ async function telaPublicacoes(env, usuario, url) {
   const feriados = await carregarFeriados(env.DB);
   const usuarios = await listaUsuarios(env.DB);
   const podeLer = PODE_LER(usuario);
+  const pecas = await listarPecas(env.DB);
+  const datalistPecas = `<datalist id="lista-pecas">${[...pecas.map((x) => x.nome), SEM_PROVIDENCIA, VERIFICAR_SIGILOSO].map((n) => `<option value="${esc(n)}"></option>`).join("")}</datalist>`;
 
   const cards = results
     .map((p) => {
       const ia = p.ia_json ? JSON.parse(p.ia_json) : null;
       const sugerida = ia?.peca_sugerida || "";
-      const regra = regraDaPeca(sugerida);
+      const regra = regraDaPeca(sugerida, pecas);
       const responsavelPadrao = regra ? (regra.responsavel === "leitor" ? usuario.email : regra.responsavel) : usuario.email;
       const prazoPadrao = regra && regra.dias && p.data_publicacao ? somarDiasUteis(p.data_publicacao, regra.dias, feriados) : "";
       const etiquetas = (ia?.etiquetas || []).map((e) => `<span class="tag">${esc(e)}</span>`).join("");
@@ -193,14 +196,11 @@ async function telaPublicacoes(env, usuario, url) {
           : p.status === "sem_providencia"
           ? `<span class="tag">sem providência</span>`
           : "";
-      const opcoesPeca = [...PECAS.map((x) => x.nome), SEM_PROVIDENCIA, VERIFICAR_SIGILOSO]
-        .map((n) => `<option ${n === sugerida ? "selected" : ""}>${esc(n)}</option>`)
-        .join("");
 
       const formulario =
         p.status === "nova" && podeLer
           ? `<form class="linha" method="post" action="/publicacoes/${esc(p.id)}/confirmar">
-              <label>Peça / providência<select name="peca">${opcoesPeca}</select></label>
+              <label style="flex:1 1 280px">Peça / providência<input name="peca" list="lista-pecas" value="${esc(sugerida)}" required placeholder="Escolha da lista ou digite uma nova peça"></label>
               <label>Responsável<select name="responsavel">${opcoesUsuarios(usuarios, responsavelPadrao)}</select></label>
               <label>Prazo legal (fatal)<input type="date" name="prazo_legal"></label>
               <label>Protocolar até (sugerido)<input type="date" name="prazo_interno" value="${esc(prazoPadrao)}" title="Com prazo legal, o sistema ajusta para o dia útil anterior"></label>
@@ -242,6 +242,8 @@ async function telaPublicacoes(env, usuario, url) {
       <span class="meta">${contagem?.sem_ia ? `${contagem.sem_ia} aguardando classificação da IA · ` : ""}
       ${ultima ? `Última busca: ${esc(ultima.inicio)} UTC · ${esc(ultima.resultado)}` : "Nenhuma busca feita ainda."}</span>
     </div>
+    ${datalistPecas}
+    <p class="meta">Peça que não está na lista: digite o nome. Ela é criada e fica em suspenso em Administração para definir responsável e prazo do POP.</p>
     ${cards || '<p class="vazio">Nenhuma publicação nesta lista.</p>'}`;
   return pagina({ titulo: "Publicações", subtitulo: "Captura diária do DJEN", usuario, ativo: "publicacoes", corpo, contadores: await contadores(env, usuario) });
 }
@@ -254,7 +256,15 @@ async function confirmarPublicacao(env, usuario, id, form) {
   const peca = String(form.get("peca") || "");
   if (peca === SEM_PROVIDENCIA) return marcarSemProvidencia(env, usuario, id);
 
-  const regra = regraDaPeca(peca);
+  if (!peca.trim()) return paginaErro("Informe a peça ou providência.", 400);
+  const pecas = await listarPecas(env.DB, true);
+  let regra = regraDaPeca(peca, pecas);
+  if (!regra && peca !== VERIFICAR_SIGILOSO) {
+    // Peça nova digitada pela equipe: entra na lista e fica pendente de regra.
+    await env.DB.prepare("INSERT OR IGNORE INTO pecas (nome, responsavel, dias, validacao, pendente, criado_por) VALUES (?, 'leitor', NULL, 1, 1, ?)")
+      .bind(peca.trim().slice(0, 120), usuario.email).run();
+    regra = { nome: peca, responsavel: "leitor", dias: null, validacao: true };
+  }
   const responsavel = String(form.get("responsavel") || usuario.email);
   let prazoInterno = String(form.get("prazo_interno") || "");
   const prazoLegal = String(form.get("prazo_legal") || "") || null;
@@ -478,6 +488,26 @@ export default {
       if (usuario.papel === "leitura") return paginaErro("Seu perfil é somente leitura.");
       const form = await request.formData().catch(() => new FormData());
       let m;
+      if (url.pathname === "/admin/peca") {
+        if (!ADMIN(usuario)) return paginaErro("Somente administradores.");
+        return redirecionar(`/admin?msg=${encodeURIComponent(await salvarPeca(env, form, usuario))}#pecas`);
+      }
+      if (url.pathname === "/admin/importar-astrea") {
+        if (!ADMIN(usuario)) return paginaErro("Somente administradores.");
+        const arq = form.get("arquivo");
+        if (!arq || typeof arq !== "object" || !arq.size) return redirecionar("/admin?msg=" + encodeURIComponent("Selecione a planilha."));
+        let msg;
+        try {
+          const linhas = await lerPlanilha(await arq.arrayBuffer());
+          const r = await importarAstrea(env.DB, linhas);
+          const pt = await preencherPartesEClientes(env.DB, 400);
+          msg = `Importação concluída: ${r.lidas} linhas lidas, ${r.novos} processos novos, ${r.atualizados} já existentes completados, ${r.clientes} clientes criados, ${r.mesclados} linhas repetidas mescladas, ${r.vinculados} incidentes vinculados ao principal (vínculo automático, conferir).${pt.partes ? ` ${pt.partes} processos tiveram partes completadas pelas publicações.` : ""}`
+            + (r.ignorados.length ? `\nNão importados (${r.ignorados.length}):\n- ${r.ignorados.join("\n- ")}` : "");
+        } catch (e) {
+          msg = `Falha na importação: ${e.message}`;
+        }
+        return redirecionar(`/admin?msg=${encodeURIComponent(msg.slice(0, 3000))}`);
+      }
       if (["/admin/usuario", "/admin/sincronizar", "/admin/etiqueta"].includes(url.pathname)) {
         if (!ADMIN(usuario)) return paginaErro("Somente administradores.");
         const msg =
@@ -611,7 +641,7 @@ export default {
     }
     if (url.pathname === "/admin") {
       if (!ADMIN(usuario)) return paginaErro("Somente administradores.");
-      const corpo = await telaAdmin(env, (url.searchParams.get("msg") || "").slice(0, 300));
+      const corpo = await telaAdmin(env, (url.searchParams.get("msg") || "").slice(0, 3000));
       return pagina({ titulo: "Administração", subtitulo: "Equipe, perfis e acesso", usuario, ativo: "admin", corpo, contadores: await contadores(env, usuario) });
     }
     if (url.pathname === "/clientes") {

@@ -26,6 +26,8 @@ const CSS = `
 svg.graf{width:100%;height:auto;font-family:inherit}
 svg.graf text{fill:${C.tinta};font-size:13px}
 svg.graf .alvo:hover+.real,svg.graf .real:hover{opacity:.85}
+table.prod{border-collapse:collapse;font-size:13px;width:100%}table.prod th,table.prod td{padding:6px 7px;border-bottom:1px solid var(--linha)}
+table.prod th{background:var(--fundo);font-weight:500;color:var(--azul);white-space:nowrap}
 .abas-ind{display:flex;gap:6px;border-bottom:1px solid var(--linha);margin-bottom:18px}
 .abas-ind a{padding:10px 14px;text-decoration:none;color:var(--cinza);border-bottom:3px solid transparent}
 .abas-ind a.ativo{color:var(--azul);border-bottom-color:var(--ocre);font-weight:500}
@@ -251,7 +253,71 @@ async function visaoGeral(env, url, usuarios, hoje) {
     legenda([["Cadastrados", C.azul], ["Encerrados", C.ocre, true]]) +
     tabela(["Dia", "Cadastrados", "Encerrados"], diasC.map((d, i) => [formatarData(d), sCad[i], sEnc[i]]).filter((l) => l[1] || l[2])), "cadastrados");
 
-  return `<div class="ind-grade">${c1}${c2}</div><div style="height:18px"></div>${c3}<div style="height:18px"></div>
+  // 9. Produtividade diária: concluídas no dia em que de fato foram concluídas, separando as atrasadas.
+  const pp = num(g("prod_p", 14), 60) || 14;
+  const diasP = diasEntre(somaDias(hoje, -(pp - 1)), hoje).reverse();
+  const { results: prod } = await db.prepare(
+    `SELECT responsavel r, date(concluida_em, '-3 hours') d, COUNT(*) n,
+       SUM(CASE WHEN prazo_interno IS NOT NULL AND date(concluida_em, '-3 hours') > prazo_interno THEN 1 ELSE 0 END) atr
+     FROM tarefas WHERE concluida_em IS NOT NULL AND date(concluida_em, '-3 hours') >= ? GROUP BY 1, 2`).bind(diasP.at(-1)).all();
+  const pM = {};
+  for (const x of prod) pM[`${x.r}|${x.d}`] = x;
+  const detR = g("det_resp", ""), detD = /^\d{4}-\d{2}-\d{2}$/.test(g("det_dia", "")) ? g("det_dia") : "";
+  const linkDet = (r, d) => { const q = new URLSearchParams(url.searchParams); q.set("det_resp", r); d ? q.set("det_dia", d) : q.delete("det_dia"); return `/indicadores?${q}#produtividade`; };
+  const celula = (r, d) => {
+    const x = pM[`${r}|${d}`];
+    if (!x) return `<td style="color:var(--linha);text-align:center">·</td>`;
+    return `<td style="text-align:center"><a href="${esc(linkDet(r, d))}" style="text-decoration:none;color:var(--tinta);font-weight:600">${x.n}</a>${x.atr ? `<div style="color:var(--alerta);font-size:11px">${x.atr} atras.</div>` : ""}</td>`;
+  };
+  const CAT = ["#257de0", "#f47230", "#00b894", "#f2a600", "#ee7fac", "#008a17"];
+  const escolhidos = url.searchParams.getAll("prod_u").filter((e) => usuarios.some((u) => u.email === e));
+  const sel = escolhidos.length ? usuarios.filter((u) => escolhidos.includes(u.email)) : usuarios;
+  const diasAsc = [...diasP].reverse();
+  const series = sel.length <= 6
+    ? sel.map((u, i) => ({ nome: u.nome, cor: CAT[usuarios.indexOf(u) % 6], valores: diasAsc.map((d) => pM[`${u.email}|${d}`]?.n || 0) }))
+    : [{ nome: "Todos", cor: CAT[0], valores: diasAsc.map((d) => sel.reduce((s, u) => s + (pM[`${u.email}|${d}`]?.n || 0), 0)) }];
+  const comparar = `<form method="get" style="display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin:0 0 10px">
+      ${[...url.searchParams].filter(([k]) => !["prod_u", "det_resp", "det_dia"].includes(k)).map(([k, v]) => `<input type="hidden" name="${esc(k)}" value="${esc(v)}">`).join("")}
+      <span class="meta">Comparar:</span>
+      ${usuarios.map((u) => `<label style="display:flex;gap:4px;align-items:center;font-size:13px;flex-direction:row"><input type="checkbox" name="prod_u" value="${esc(u.email)}" ${escolhidos.includes(u.email) ? "checked" : ""}>${esc(u.nome)}</label>`).join("")}
+      <button class="claro" style="padding:4px 10px">Aplicar</button>
+      ${escolhidos.length ? `<a href="${esc((() => { const q = new URLSearchParams(url.searchParams); q.delete("prod_u"); return "/indicadores?" + q; })())}#produtividade">todos</a>` : '<span class="meta">(nenhum marcado = todos)</span>'}
+    </form>`;
+  const grafProd = linhas(series, diasAsc, 1300) + (series.length > 1 ? legenda(series.map((x) => [x.nome, x.cor])) : `<div class="meta">${sel.length > 6 ? "Soma de todos os colaboradores. Marque até 6 para comparar linha a linha." : esc(series[0]?.nome || "")}</div>`);
+  const tabelaProd = `<div style="overflow-x:auto"><table class="prod"><tr><th style="text-align:left">Colaborador</th><th>Total</th><th>No prazo</th><th>Atrasadas</th><th>Média/dia útil</th>${diasP
+      .map((d) => `<th>${d.slice(8, 10)}/${d.slice(5, 7)}<div class="meta" style="font-weight:400">${["dom", "seg", "ter", "qua", "qui", "sex", "sáb"][new Date(d + "T12:00:00Z").getUTCDay()]}</div></th>`).join("")}</tr>
+    ${sel.map((u) => {
+      const ls = diasP.map((d) => pM[`${u.email}|${d}`]).filter(Boolean);
+      const tot = ls.reduce((s, x) => s + x.n, 0), at = ls.reduce((s, x) => s + x.atr, 0);
+      const uteis = diasP.filter((d) => ![0, 6].includes(new Date(d + "T12:00:00Z").getUTCDay())).length || 1;
+      return `<tr><td style="text-align:left;white-space:nowrap"><a href="${esc(linkDet(u.email, ""))}">${esc(u.nome)}</a></td><td style="text-align:center;font-weight:600">${tot}</td>
+        <td style="text-align:center">${tot - at}</td><td style="text-align:center;${at ? "color:var(--alerta);font-weight:600" : ""}">${at}</td>
+        <td style="text-align:center">${(tot / uteis).toFixed(1).replace(".", ",")}</td>${diasP.map((d) => celula(u.email, d)).join("")}</tr>`;
+    }).join("")}</table></div>`;
+  let detalhe = "";
+  if (detR) {
+    let sqlD = `SELECT id, quadro, peca, titulo, processo, prazo_interno, prazo_legal, date(concluida_em, '-3 hours') dc, time(concluida_em, '-3 hours') hc
+      FROM tarefas WHERE responsavel = ? AND concluida_em IS NOT NULL`;
+    const pd = [detR];
+    if (detD) { sqlD += " AND date(concluida_em, '-3 hours') = ?"; pd.push(detD); } else { sqlD += " AND date(concluida_em, '-3 hours') >= ?"; pd.push(diasP.at(-1)); }
+    const { results: itens } = await db.prepare(sqlD + " ORDER BY concluida_em DESC LIMIT 300").bind(...pd).all();
+    const atraso = (t) => (t.prazo_interno && t.dc > t.prazo_interno ? Math.round((new Date(t.dc) - new Date(t.prazo_interno)) / 86400000) : 0);
+    detalhe = `<div style="margin-top:14px;border-top:2px solid var(--ocre);padding-top:10px">
+      <strong>${esc(nomes[detR] || detR)}</strong> · ${detD ? `concluídas em ${formatarData(detD)}` : `concluídas nos últimos ${pp} dias`} · ${itens.length} itens,
+      <span style="color:var(--alerta)">${itens.filter(atraso).length} concluídas depois da data</span>
+      <a href="${esc((() => { const q = new URLSearchParams(url.searchParams); q.delete("det_resp"); q.delete("det_dia"); return "/indicadores?" + q; })())}#produtividade" style="margin-left:8px">fechar</a>
+      <table class="prod" style="margin-top:8px"><tr><th style="text-align:left">Concluída em</th><th style="text-align:left">Tipo</th><th style="text-align:left">Atividade</th><th style="text-align:left">Processo</th><th>Data prevista</th><th>Prazo legal</th><th>Situação</th></tr>
+      ${itens.map((t) => { const a = atraso(t); const fatal = t.prazo_legal && t.dc > t.prazo_legal;
+        return `<tr><td style="text-align:left">${formatarData(t.dc)} ${esc(String(t.hc || "").slice(0, 5))}</td><td style="text-align:left">${esc(ROTULO_QUADRO[t.quadro] || t.quadro)}</td>
+          <td style="text-align:left"><a href="/tarefas/${t.id}">${esc(t.peca || t.titulo)}</a></td><td style="text-align:left">${esc(t.processo || "")}</td>
+          <td>${esc(formatarData(t.prazo_interno)) || "—"}</td><td>${esc(formatarData(t.prazo_legal)) || "—"}</td>
+          <td style="${a ? "color:var(--alerta);font-weight:600" : "color:#2E7D4F"}">${a ? `${a} ${a === 1 ? "dia" : "dias"} de atraso${fatal ? " · após o fatal" : ""}` : "no prazo"}</td></tr>`; }).join("") || '<tr><td colspan="7">Nada concluído.</td></tr>'}
+      </table></div>`;
+  }
+  const c9 = cartao("Produtividade diária da equipe", "Atividades concluídas por colaborador no dia em que foram de fato concluídas. Em vermelho, as concluídas depois da data prevista. Clique no número para ver o detalhe.",
+    formFiltros(url, ["prod_p", "det_resp", "det_dia"], seletor("prod_p", [[7, "Últimos 7 dias"], [14, "Últimos 14 dias"], [30, "Últimos 30 dias"]], pp)) + comparar + grafProd + tabelaProd + detalhe, "produtividade");
+
+  return `${c9}<div style="height:18px"></div><div class="ind-grade">${c1}${c2}</div><div style="height:18px"></div>${c3}<div style="height:18px"></div>
     <div class="ind-grade">${c5}${c6}</div><div style="height:18px"></div><div class="ind-grade">${c4}${c7}</div><div style="height:18px"></div>${c8}`;
 }
 

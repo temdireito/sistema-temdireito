@@ -1,6 +1,6 @@
 // Classificação da publicação pela IA: resumo, etiquetas e peça sugerida.
 // A sugestão nunca cria tarefa sozinha: quem lê as publicações confirma.
-import { PECAS, SEM_PROVIDENCIA, VERIFICAR_SIGILOSO } from "./pop.js";
+import { SEM_PROVIDENCIA, VERIFICAR_SIGILOSO, listarPecas } from "./pop.js";
 import { aplicarEtiquetas } from "./processos.js";
 
 export const ETIQUETAS = [
@@ -58,7 +58,7 @@ export async function classificar(env, pub) {
       alerta: "",
     };
   }
-  const nomes = [...PECAS.map((p) => p.nome), SEM_PROVIDENCIA];
+  const nomes = [...(await listarPecas(env.DB)).map((p) => p.nome), SEM_PROVIDENCIA];
   const conteudo = `Lista de peças permitidas:
 ${nomes.map((n) => `- ${n}`).join("\n")}
 

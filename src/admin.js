@@ -1,5 +1,6 @@
 // Administração: equipe, perfis e liberação do login na Cloudflare.
 import { esc } from "./ui.js";
+import { listarPecas } from "./pop.js";
 import { CORES_ETIQUETA, listarEtiquetas, normalizarEtiqueta } from "./processos.js";
 
 export const PERFIS = {
@@ -64,7 +65,36 @@ export async function telaAdmin(env, msg = "") {
       <label>Cor<select name="cor">${Object.entries(CORES_ETIQUETA).map(([k, v]) => `<option value="${k}">${v}</option>`).join("")}</select></label>
       <button class="ocre" name="acao" value="criar">Criar</button>
     </form></div>`;
-  return `${msg ? `<div class="aviso">${esc(msg)}</div>` : ""}
+  const pecas = await listarPecas(env.DB, true);
+  const ativosU = results.filter((u) => u.ativo);
+  const optResp = (sel) => `<option value="leitor" ${sel === "leitor" ? "selected" : ""}>Quem confirmou a publicação</option>${ativosU
+    .map((u) => `<option value="${esc(u.email)}" ${u.email === sel ? "selected" : ""}>${esc(u.nome)}</option>`).join("")}`;
+  const pendentes = pecas.filter((x) => x.pendente).length;
+  const blocoPecas = `<div class="painel" id="pecas"><h2>Peças e providências dos prazos</h2>
+    <div class="sub">Lista usada na confirmação das publicações e pela IA. ${pendentes ? `<strong style="color:var(--alerta)">${pendentes} em suspenso</strong>, aguardando responsável e prazo do POP.` : ""}</div>
+    ${pecas.map((x) => `<form class="linha" method="post" action="/admin/peca" style="margin:0;padding:6px 0;border-bottom:1px solid var(--linha);${x.ativo ? "" : "opacity:.5"}">
+        <input type="hidden" name="original" value="${esc(x.nome)}">
+        <label style="flex:1 1 240px">Peça<input name="nome" value="${esc(x.nome)}" required></label>
+        <label>Responsável<select name="responsavel">${optResp(x.responsavel)}</select></label>
+        <label style="width:110px">Prazo (dias úteis)<input type="number" min="0" max="60" name="dias" value="${x.dias ?? ""}" placeholder="informar"></label>
+        <label style="flex-direction:row;align-items:center;gap:4px"><input type="checkbox" name="validacao" value="1" ${x.validacao ? "checked" : ""}>Valida Dr. Diego</label>
+        ${x.pendente ? '<span class="tag vermelha">em suspenso</span>' : ""}
+        <button class="claro" name="acao" value="salvar">Salvar</button>
+        <button class="claro" name="acao" value="${x.ativo ? "desativar" : "ativar"}">${x.ativo ? "Desativar" : "Reativar"}</button>
+      </form>`).join("")}
+    <form class="linha" method="post" action="/admin/peca" style="margin-top:10px">
+      <label style="flex:1">Nova peça ou providência<input name="nome" required placeholder="Ex.: Pedido de desconsideração da personalidade jurídica"></label>
+      <label>Responsável<select name="responsavel">${optResp("leitor")}</select></label>
+      <label style="width:110px">Prazo (dias úteis)<input type="number" min="0" max="60" name="dias"></label>
+      <label style="flex-direction:row;align-items:center;gap:4px"><input type="checkbox" name="validacao" value="1" checked>Valida Dr. Diego</label>
+      <button class="ocre" name="acao" value="criar">Incluir</button>
+    </form></div>`;
+  return `${msg ? `<div class="aviso" style="white-space:pre-line">${esc(msg)}</div>` : ""}
+    <div class="painel"><h2>Importar processos do Astrea</h2><div class="sub">Envie a planilha "Processo.xlsx" exportada do Astrea. Pode reenviar: processos já cadastrados são completados, sem duplicar.</div>
+      <form class="linha" method="post" action="/admin/importar-astrea" enctype="multipart/form-data">
+        <label style="flex:1">Planilha (.xlsx)<input type="file" name="arquivo" accept=".xlsx" required></label>
+        <button class="ocre">Importar</button></form></div>
+    ${blocoPecas}
     <div class="painel"><h2>Equipe</h2><div class="sub">Perfil, permissões e situação de cada colaborador</div>
       <table>${linhas}</table></div>
     <div class="grade">
@@ -172,4 +202,30 @@ export async function salvarEtiquetaAdmin(env, form) {
   }
   await env.DB.prepare("UPDATE etiquetas SET cor = ? WHERE nome = ?").bind(cor, nome).run();
   return `Etiqueta "${nome}" salva.`;
+}
+
+export async function salvarPeca(env, form, usuario) {
+  const acao = String(form.get("acao") || "");
+  const nome = String(form.get("nome") || "").trim().slice(0, 120);
+  const original = String(form.get("original") || "");
+  const diasTxt = String(form.get("dias") || "").trim();
+  const dias = /^\d+$/.test(diasTxt) ? Number(diasTxt) : null;
+  const resp = String(form.get("responsavel") || "leitor");
+  const validacao = form.get("validacao") ? 1 : 0;
+  if (acao === "criar") {
+    if (!nome) return "Informe o nome da peça.";
+    await env.DB.prepare("INSERT OR IGNORE INTO pecas (nome, responsavel, dias, validacao, pendente, criado_por) VALUES (?, ?, ?, ?, ?, ?)")
+      .bind(nome, resp, dias, validacao, dias === null ? 1 : 0, usuario.email).run();
+    return `Peça "${nome}" incluída${dias === null ? " (em suspenso até definir o prazo)" : ""}.`;
+  }
+  if (acao === "ativar" || acao === "desativar") {
+    await env.DB.prepare("UPDATE pecas SET ativo = ? WHERE nome = ?").bind(acao === "ativar" ? 1 : 0, original).run();
+    return `Peça "${original}" ${acao === "ativar" ? "reativada" : "desativada"}.`;
+  }
+  if (!nome) return "Informe o nome da peça.";
+  // Prazo definido tira a peça do suspenso; a pessoa pode deixar sem prazo de propósito (prazo informado manualmente).
+  await env.DB.prepare("UPDATE pecas SET nome = ?, responsavel = ?, dias = ?, validacao = ?, pendente = 0 WHERE nome = ?")
+    .bind(nome, resp, dias, validacao, original).run();
+  if (nome !== original) await env.DB.prepare("UPDATE tarefas SET peca = ? WHERE peca = ?").bind(nome, original).run();
+  return `Peça "${nome}" salva.`;
 }
