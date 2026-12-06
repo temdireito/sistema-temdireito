@@ -694,7 +694,7 @@ export default {
     if (url.pathname === "/publicacoes/exportar") return exportarPublicacoes(env, url);
     if ((mp = url.pathname.match(/^\/publicacoes\/([^/]+)$/))) {
       const usuarios = await listaUsuarios(env.DB);
-      const r = await telaPublicacao(env, usuario, decodeURIComponent(mp[1]), usuarios, PODE_LER(usuario), ["prazo", "audiencia", "tarefa", "evento", "historico", "kit"].includes(url.searchParams.get("novo")) ? url.searchParams.get("novo") : "");
+      const r = await telaPublicacao(env, usuario, decodeURIComponent(mp[1]), usuarios, PODE_LER(usuario), ["prazo", "audiencia", "tarefa", "evento", "historico", "kit", "liminar"].includes(url.searchParams.get("novo")) ? url.searchParams.get("novo") : "");
       if (!r) return paginaErro("Publicação não encontrada.", 404);
       const erro = url.searchParams.get("erro");
       return pagina({ titulo: r.titulo, subtitulo: "Tratamento da publicação", usuario, ativo: "publicacoes", corpo: (erro ? `<div class="alerta">${esc(erro.slice(0, 400))}</div>` : "") + r.corpo, contadores: await contadores(env, usuario) });

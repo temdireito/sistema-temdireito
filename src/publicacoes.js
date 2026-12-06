@@ -166,6 +166,17 @@ export async function telaPublicacao(env, usuario, id, usuarios, podeLer, novo) 
   const dl = `<datalist id="lista-pecas">${pecas.map((x) => `<option value="${esc(x.nome)}"></option>`).join("")}</datalist>`;
 
   const formTrat = (tipo) => {
+    if (tipo === "liminar") {
+      const ray = usuarios.find((u) => /rayanny/i.test(u.email))?.email || usuario.email;
+      return `<form method="post" action="/publicacoes/${esc(id)}/tratamento" class="caixa" style="margin-bottom:14px"><input type="hidden" name="tipo" value="liminar">
+        <h3 style="margin:0 0 6px">Kit liminar deferida</h3>
+        <p class="meta" style="margin:0 0 8px">Cria: (1) envio da decisão à Dra. Vanessa (D+1, quem leu a publicação); (2) Cumprimento Provisório (D+10 úteis); (3) manifestação sobre o cumprimento no dia útil seguinte ao fim do prazo dado ao réu. Também marca a etiqueta "liminar deferida" no processo.</p>
+        <div class="ftrat">
+          <label>Responsável pelo cumprimento provisório<select name="resp_cumprimento">${optU(ray)}</select></label>
+          <label>Data-limite para o réu cumprir<input type="date" name="data_limite" required title="Último dia do prazo fixado pelo juiz para a obrigação de fazer"></label>
+          <label>Responsável pela manifestação<select name="resp_manifestacao">${optU(usuarios.find((u) => /amanda/i.test(u.email))?.email || usuario.email)}</select></label>
+          <button class="ocre">Adicionar</button> <a href="/publicacoes/${esc(id)}">Cancelar</a></div></form>`;
+    }
     const rotTipo = { prazo: "Prazo", audiencia: "Audiência", tarefa: "Tarefa", evento: "Evento", historico: "Histórico manual", kit: "Kit audiência" }[tipo];
     if (tipo === "historico") return `<form method="post" action="/publicacoes/${esc(id)}/tratamento" class="caixa" style="margin-bottom:14px"><input type="hidden" name="tipo" value="historico">
       <h3 style="margin:0 0 8px">Adicionar histórico manual</h3><div class="ftrat"><label style="flex:1">Título<input name="titulo" required></label>
@@ -191,7 +202,7 @@ export async function telaPublicacao(env, usuario, id, usuarios, podeLer, novo) 
     <a href="/publicacoes">Voltar</a>
     ${aberta && podeLer ? `<details class="mais" style="position:relative"><summary class="ocre" style="background:var(--azul);color:#fff;padding:8px 14px;border-radius:6px;cursor:pointer;list-style:none">Tratamentos ▾</summary>
         <div style="position:absolute;right:0;top:40px;background:#fff;border:1px solid var(--linha);border-radius:8px;box-shadow:0 8px 20px rgba(0,0,0,.12);z-index:5;min-width:220px">
-        ${[["prazo", "Adicionar prazo"], ["audiencia", "Adicionar audiência"], ["tarefa", "Adicionar tarefa"], ["evento", "Adicionar evento"], ["historico", "Adicionar histórico manual"], ["kit", "Kit audiência (4 providências)"]]
+        ${[["prazo", "Adicionar prazo"], ["audiencia", "Adicionar audiência"], ["tarefa", "Adicionar tarefa"], ["evento", "Adicionar evento"], ["historico", "Adicionar histórico manual"], ["kit", "Kit audiência (4 providências)"], ["liminar", "Kit liminar deferida (3 providências)"]]
           .map(([k, r]) => `<a href="/publicacoes/${esc(id)}?novo=${k}" style="display:block;padding:9px 14px;text-decoration:none;color:var(--azul)">${r}</a>`).join("")}</div></details>
       <form method="post" action="/publicacoes/${esc(id)}/sem-providencia" style="margin:0"><button class="claro" style="color:var(--alerta);border-color:var(--alerta)" ${trats.length ? 'title="Esta publicação já tem tratamentos" disabled' : ""}>Descartar</button></form>
       <form method="post" action="/publicacoes/${esc(id)}/concluir" style="margin:0"><button class="claro" style="border-color:var(--azul);color:var(--azul)" ${trats.length ? "" : 'disabled title="Adicione ao menos um tratamento antes de concluir"'}>Concluir</button></form>` : ""}
@@ -294,6 +305,22 @@ export async function adicionarTratamento(env, usuario, id, form, criarHistorico
     if (!s("peca") || !data) return "Informe a descrição e a data.";
     await criar(tipo === "audiencia" ? "audiencias" : tipo === "evento" ? "eventos" : "tarefas", s("peca"), s("responsavel") || usuario.email, data, null, hora, s("observacoes"));
     return null;
+  }
+  if (tipo === "liminar") {
+    const limite = /^\d{4}-\d{2}-\d{2}$/.test(s("data_limite")) ? s("data_limite") : null;
+    if (!limite) return "Informe a data-limite fixada pelo juiz para o réu cumprir.";
+    const e1 = await prazo("Protocolo Liminar (envio da decisão à Dra. Vanessa)", usuario.email, null, null, "Enviar a decisão liminar à Dra. Vanessa");
+    const e2 = await prazo("Cumprimento Provisório", s("resp_cumprimento") || usuario.email, null, null, null);
+    await criar("prazos", "Manifestação sobre o cumprimento da liminar", s("resp_manifestacao") || usuario.email, proximoDiaUtil(limite, feriados), null, null,
+      `Prazo do réu para cumprir a obrigação de fazer terminou em ${formatarData(limite)}: informar cumprimento ou descumprimento.`, false);
+    if (pub.processo) {
+      const pr = await db.prepare("SELECT etiquetas FROM processos WHERE numero = ?").bind(pub.processo).first();
+      if (pr) {
+        const e = JSON.parse(pr.etiquetas || "[]");
+        if (!e.includes("liminar deferida")) await db.prepare("UPDATE processos SET etiquetas = ? WHERE numero = ?").bind(JSON.stringify([...e, "liminar deferida"]), pub.processo).run();
+      }
+    }
+    return e1 || e2;
   }
   if (tipo === "kit") {
     if (!data) return "Informe a data da audiência.";
