@@ -1,6 +1,7 @@
 // Administração: equipe, perfis e liberação do login na Cloudflare.
 import { esc } from "./ui.js";
 import { listarPecas } from "./pop.js";
+import { lerConfig } from "./impulso.js";
 import { CORES_ETIQUETA, listarEtiquetas, normalizarEtiqueta } from "./processos.js";
 
 export const PERFIS = {
@@ -66,6 +67,16 @@ export async function telaAdmin(env, msg = "") {
       <button class="ocre" name="acao" value="criar">Criar</button>
     </form></div>`;
   const pecas = await listarPecas(env.DB, true);
+  const cfg = await lerConfig(env.DB);
+  const blocoImpulso = `<div class="painel" id="impulso"><h2>Alerta de processo parado</h2>
+    <div class="sub">Todo dia útil, após a captura do DJEN, o sistema procura processos ativos cujo último movimento cadastrado (publicação, histórico, tarefa ou importação) passou do limite, e cria uma tarefa de cobrar andamento no quadro Tarefas, em rodízio entre estagiários e advogados (sem os administradores), com prazo no próximo dia útil.</div>
+    <form class="linha" method="post" action="/admin/impulso">
+      <label style="flex-direction:row;align-items:center;gap:4px"><input type="checkbox" name="impulso_ativo" value="1" ${cfg.impulso_ativo === "1" ? "checked" : ""}>Ativo</label>
+      <label>Dias sem movimento<input type="number" name="impulso_dias" min="7" max="365" value="${esc(cfg.impulso_dias)}" style="width:90px"></label>
+      <label>Máximo de tarefas por dia<input type="number" name="impulso_limite" min="0" max="200" value="${esc(cfg.impulso_limite)}" style="width:90px"></label>
+      <button class="claro">Salvar</button>
+      <button class="ocre" name="rodar" value="1">Salvar e gerar agora</button>
+    </form></div>`;
   const ativosU = results.filter((u) => u.ativo);
   const optResp = (sel) => { const v = String(sel || "").split(",").map((x) => x.trim());
     return `<option value="leitor" ${v.includes("leitor") ? "selected" : ""}>Quem confirmou a publicação</option>${ativosU
@@ -98,6 +109,7 @@ export async function telaAdmin(env, msg = "") {
         <label style="flex:1">Planilha (.xlsx)<input type="file" name="arquivo" accept=".xlsx" required></label>
         <button class="ocre">Importar</button></form></div>
     ${blocoPecas}
+    ${blocoImpulso}
     <div class="painel"><h2>Equipe</h2><div class="sub">Perfil, permissões e situação de cada colaborador</div>
       <table>${linhas}</table></div>
     <div class="grade">

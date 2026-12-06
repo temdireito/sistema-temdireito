@@ -136,6 +136,7 @@ const ESQUEMA = [
     minutos INTEGER NOT NULL DEFAULT 0,
     PRIMARY KEY (email, dia, hora)
   )`,
+  `CREATE TABLE IF NOT EXISTS config (chave TEXT PRIMARY KEY, valor TEXT)`,
   `CREATE TABLE IF NOT EXISTS uso_ultimo (email TEXT PRIMARY KEY, ts INTEGER NOT NULL)`,
   `CREATE TABLE IF NOT EXISTS tarefa_itens (
     id INTEGER PRIMARY KEY AUTOINCREMENT,

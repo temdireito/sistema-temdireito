@@ -26,6 +26,7 @@ import { relatorioAgenda, telaAgenda } from "./agenda.js";
 import { alterarTarefa, aplicarRotinaCalculo, baixarArquivo, comentar, itemTarefa, telaTarefa } from "./tarefas.js";
 import { preencherPartesEClientes } from "./partes.js";
 import { telaIndicadores } from "./indicadores.js";
+import { gerarTarefasImpulso, salvarConfig } from "./impulso.js";
 import { importarAstrea, lerPlanilha } from "./importar.js";
 import { pesquisar, telaJurisprudencia } from "./jurisprudencia.js";
 import { adicionarTratamento, concluirPublicacao, exportarPublicacoes, removerTratamento, telaListaPublicacoes, telaPublicacao } from "./publicacoes.js";
@@ -562,6 +563,12 @@ export default {
         await extrairJurimetriaPendentes(env, 40);
         return redirecionar("/indicadores?aba=jurimetria");
       }
+      if (url.pathname === "/admin/impulso") {
+        if (!ADMIN(usuario)) return paginaErro("Somente administradores.");
+        let msg = await salvarConfig(env.DB, form);
+        if (form.get("rodar")) { const r = await gerarTarefasImpulso(env, hojeSP()); msg += ` ${r.criadas} tarefa(s) criada(s) agora.${r.aviso ? " " + r.aviso : ""}`; }
+        return redirecionar(`/admin?msg=${encodeURIComponent(msg)}#impulso`);
+      }
       if (url.pathname === "/admin/peca") {
         if (!ADMIN(usuario)) return paginaErro("Somente administradores.");
         return redirecionar(`/admin?msg=${encodeURIComponent(await salvarPeca(env, form, usuario))}#pecas`);
@@ -793,5 +800,11 @@ export default {
   async scheduled(_evento, env, ctx) {
     await garantirEsquema(env.DB);
     await rodarCaptura(env, "agendada", 150);
+    try {
+      const r = await gerarTarefasImpulso(env, hojeSP());
+      if (r.criadas) await env.DB.prepare("INSERT INTO execucoes (origem, resultado) VALUES ('impulso', ?)").bind(`${r.criadas} tarefas de processo parado criadas`).run();
+    } catch (e) {
+      await env.DB.prepare("INSERT INTO execucoes (origem, resultado) VALUES ('impulso', ?)").bind(`FALHA: ${String(e.message).slice(0, 200)}`).run();
+    }
   },
 };

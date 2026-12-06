@@ -1,6 +1,7 @@
 // Processos e casos: uma pasta por processo, com incidentes vinculados ao principal.
 import { esc } from "./ui.js";
 import { ajustarPrazoInterno, carregarFeriados, formatarData } from "./pop.js";
+import { SQL_ULTIMO } from "./impulso.js";
 import { clienteSugerido, idDoCampoCliente, nomeDoAutor, normalizarNome, opcoesClientesDatalist } from "./clientes.js";
 
 export const CORES_ETIQUETA = { padrao: "Bege", ocre: "Ocre", roxo: "Roxo", vermelha: "Vermelho", azul: "Azul" };
@@ -284,6 +285,8 @@ export async function telaProcesso(env, numero, usuarios, usuario, podeEditar, a
     : { results: [] };
 
   const hoje = new Date(Date.now() - 3 * 3600_000).toISOString().slice(0, 10);
+  const ult = (await env.DB.prepare(`SELECT ${SQL_ULTIMO} AS u FROM processos p WHERE p.numero = ?`).bind(p.numero).first())?.u;
+  const diasParado = ult ? Math.floor((Date.parse(hoje) - Date.parse(ult)) / 86400000) : null;
   const tags = JSON.parse(p.etiquetas || "[]");
   const etiquetasBanco = await listarEtiquetas(env.DB);
   const cores = mapaCores(etiquetasBanco);
@@ -328,6 +331,7 @@ export async function telaProcesso(env, numero, usuarios, usuario, podeEditar, a
             <option value="">não definido</option>${usuarios.map((u) => `<option value="${esc(u.email)}" ${u.email === p.responsavel ? "selected" : ""}>${esc(u.nome)}</option>`).join("")}</select></form>`
         : esc(nomes[p.responsavel] || "não definido")}</div>
       <div><b>Criado por</b> ${esc(criador)}</div>
+      ${ult ? `<div><b>Último movimento</b> ${esc(formatarData(ult))}${diasParado >= 30 && p.status !== "encerrado" ? ` <span class="tag vermelha">parado há ${diasParado} dias</span>` : ` <span class="meta">(${diasParado} dia${diasParado === 1 ? "" : "s"})</span>`}</div>` : ""}
       <div style="margin-top:6px"><b>Etiquetas</b> ${tagsHtml(tags, cores) || '<span class="meta">nenhuma</span>'}
         ${podeOperar ? `<details class="inline-edit" id="etiquetas-pasta"><summary>🏷 ${tags.length ? "editar" : "adicionar"}</summary>
           <form method="post" action="/processos/${esc(p.numero)}/etiquetas">${oculto}

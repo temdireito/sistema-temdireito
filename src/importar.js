@@ -201,8 +201,8 @@ export async function importarAstrea(db, linhas) {
 
     await db.prepare(
       `INSERT INTO processos (numero, numero_mascara, titulo, polo_ativo, polo_passivo, tribunal, orgao, classe, etiquetas, cliente_id, cliente_origem,
-         valor_causa, valor_condenacao, data_distribuicao, responsavel, link_tribunal, observacoes, status, encerrado_em, criado_em, criado_por)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'manual', ?, ?, ?, ?, ?, ?, ?, ?, COALESCE(?, datetime('now')), 'importação Astrea')
+         valor_causa, valor_condenacao, data_distribuicao, responsavel, link_tribunal, observacoes, status, encerrado_em, criado_em, criado_por, ultima_mov)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'manual', ?, ?, ?, ?, ?, ?, ?, ?, COALESCE(?, datetime('now')), 'importação Astrea', ?)
        ON CONFLICT(numero) DO UPDATE SET
          titulo = COALESCE(excluded.titulo, titulo), polo_ativo = COALESCE(excluded.polo_ativo, polo_ativo), polo_passivo = COALESCE(excluded.polo_passivo, polo_passivo),
          tribunal = COALESCE(tribunal, excluded.tribunal), orgao = COALESCE(excluded.orgao, orgao), classe = COALESCE(excluded.classe, classe),
@@ -214,10 +214,11 @@ export async function importarAstrea(db, linhas) {
          link_tribunal = COALESCE(link_tribunal, excluded.link_tribunal), observacoes = COALESCE(observacoes, excluded.observacoes),
          status = CASE WHEN excluded.encerrado_em IS NOT NULL THEN 'encerrado' ELSE status END,
          encerrado_em = COALESCE(encerrado_em, excluded.encerrado_em),
-         criado_em = MIN(criado_em, excluded.criado_em)`
+         criado_em = MIN(criado_em, excluded.criado_em),
+         ultima_mov = MAX(COALESCE(ultima_mov, ''), COALESCE(excluded.ultima_mov, ''))`
     ).bind(n, mascaraCNJ(n), r["Título"] || null, ativo, passivo, TRIBUNAIS[`${n[13]}.${n.slice(14, 16)}`] || null, orgao, r["Ação"] || null,
       JSON.stringify(juntas), clienteId, valor(r["Valor da causa"]), valor(r["Valor da condenação"]), data(r["Data de distribuição"]), resp(r["Responsável"]),
-      link, obs, enc ? "encerrado" : "ativo", enc, criado ? `${criado} 12:00:00` : null).run();
+      link, obs, enc ? "encerrado" : "ativo", enc, criado ? `${criado} 12:00:00` : null, data(r["Data do último histórico"])).run();
   }
   if (respPadrao) await db.prepare("UPDATE processos SET responsavel = ? WHERE responsavel IS NULL").bind(respPadrao).run();
   for (const e of novasEtq) await db.prepare("INSERT OR IGNORE INTO etiquetas (nome, cor) VALUES (?, 'padrao')").bind(e).run();
