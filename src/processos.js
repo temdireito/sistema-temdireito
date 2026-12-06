@@ -109,12 +109,14 @@ export async function telaProcessos(env, url) {
     `<a href="${q({ etiqueta: e })}" class="${etiqueta === e ? "ativo" : ""}">${esc(e)}</a>`
   ).join("");
 
-  return `<form method="get" class="linha" style="margin:0 0 14px">
+  const msg = url.searchParams.get("msg");
+  return `${msg ? `<div class="aviso">${esc(msg)}</div>` : ""}<form method="get" class="linha" style="margin:0 0 14px">
       <input type="hidden" name="status" value="${esc(status)}">
       <label style="flex:1">Buscar por número, cliente ou parte<input name="q" value="${esc(busca)}" placeholder="Ex.: 4240656 ou nome do cliente"></label>
       <button>Buscar</button>
       <a href="#novo" class="tag" style="padding:8px 12px">+ Nova pasta</a>
     </form>
+    <form method="post" action="/processos/preencher-partes" style="margin:-6px 0 12px"><button class="claro" title="Lê as publicações e preenche autor, parte contrária e cliente (autor pessoa física x plataforma)">Preencher partes e clientes pelas publicações</button></form>
     <div class="filtros">
       <a href="/processos?status=ativo" class="${status === "ativo" && !semCliente ? "ativo" : ""}">Ativos (${tot?.ativos || 0})</a>
       <a href="/processos?status=encerrado" class="${status === "encerrado" ? "ativo" : ""}">Encerrados (${tot?.encerrados || 0})</a>
@@ -283,11 +285,14 @@ export async function telaProcesso(env, numero, usuarios, usuario, podeEditar, a
     <div class="cab"><div class="info">
       <div><b>Processo</b> ${esc(p.numero_mascara || mascara(p.numero))}${p.link_tribunal ? ` · <a href="${esc(p.link_tribunal)}" target="_blank" rel="noopener">abrir no tribunal</a>` : ""}</div>
       <div><b>Cliente</b> ${cliente ? `<a href="/clientes/${cliente.id}">${esc(cliente.nome)}</a>` : '<span class="meta">não vinculado</span>'}
+        ${cliente && p.cliente_origem === "automatico" ? `<span class="tag ocre" title="Vinculado automaticamente pela regra: autor pessoa física x plataforma">automático · conferir</span>${podeEditar
+          ? `<form method="post" action="/processos/${esc(p.numero)}/cliente" style="display:inline;margin-left:4px">${oculto}<input type="hidden" name="cliente_id" value="${cliente.id}"><button class="claro" style="padding:2px 8px;font-size:12px">Confirmar</button></form>` : ""}` : ""}
         ${podeEditar ? `<details class="inline-edit"><summary>${cliente ? "trocar" : "vincular"}</summary>
           <form method="post" action="/processos/${esc(p.numero)}/cliente">${oculto}${opcoesClientesDatalist(clientesLista)}
             <input name="cliente" list="lista-clientes" required placeholder="Digite o nome: escolha da lista ou cadastre novo" value="${!cliente && p.polo_ativo ? esc(nomeDoAutor(p.polo_ativo)) : ""}">
             <button class="ocre">Salvar</button>
             <span class="meta">Se o nome não estiver cadastrado, o cliente é criado e vinculado.</span></form></details>` : ""}</div>
+      ${p.polo_passivo || p.polo_ativo ? `<div><b>Partes</b> ${esc(p.polo_ativo || "?")} <span class="meta">x</span> ${esc(p.polo_passivo || "?")}</div>` : ""}
       <div><b>Status</b> ${p.status === "encerrado" ? `<span class="tag vermelha">encerrado</span> ${esc(formatarData(p.encerrado_em))}` : `Ativo${p.principal ? " · incidente" : ""}`}</div>
       <div><b>Responsável</b> ${podeEditar
         ? `<form method="post" action="/processos/${esc(p.numero)}/responsavel" style="display:inline">${oculto}<select name="responsavel" onchange="this.form.submit()" style="padding:3px 6px">
@@ -547,7 +552,7 @@ export async function definirResponsavel(env, numero, email) {
 
 export async function definirCliente(env, numero, clienteId) {
   if (!clienteId) return;
-  await env.DB.prepare("UPDATE processos SET cliente_id = ? WHERE numero = ? OR principal = ?").bind(clienteId, numero, numero).run();
+  await env.DB.prepare("UPDATE processos SET cliente_id = ?, cliente_origem = 'manual' WHERE numero = ? OR principal = ?").bind(clienteId, numero, numero).run();
 }
 
 export async function encerrar(env, numero, form) {

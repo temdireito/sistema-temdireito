@@ -22,6 +22,7 @@ import {
 import { criarCliente, editarCliente, nomeDoAutor, telaCliente, telaClientes, vincularAutomatico } from "./clientes.js";
 import { relatorioAgenda, telaAgenda } from "./agenda.js";
 import { alterarTarefa, baixarArquivo, comentar, itemTarefa, telaTarefa } from "./tarefas.js";
+import { preencherPartesEClientes } from "./partes.js";
 import { rotuloPerfil, salvarEtiquetaAdmin, salvarUsuario, sincronizarCloudflare, telaAdmin } from "./admin.js";
 
 const PODE_LER = (u) => u.le_publicacoes === 1 || u.papel === "admin";
@@ -311,7 +312,8 @@ async function rodarCaptura(env, origem, limiteIa) {
   try {
     const c = await capturarDjen(env);
     const ia = await classificarPendentes(env, limiteIa);
-    resultado = `${c.encontradas} encontradas, ${c.novas} novas, ${ia.classificadas} classificadas pela IA`;
+    const pt = await preencherPartesEClientes(env.DB);
+    resultado = `${c.encontradas} encontradas, ${c.novas} novas, ${ia.classificadas} classificadas pela IA, ${pt.partes} processos com partes preenchidas, ${pt.clientes} clientes vinculados`;
   } catch (e) {
     resultado = `FALHA: ${e.message}`;
   }
@@ -473,7 +475,7 @@ export default {
       const origem = request.headers.get("Origin");
       if (origem && origem !== url.origin) return paginaErro("Origem não permitida.", 403);
       if (usuario.papel === "leitura") return paginaErro("Seu perfil é somente leitura.");
-      const form = await request.formData();
+      const form = await request.formData().catch(() => new FormData());
       let m;
       if (["/admin/usuario", "/admin/sincronizar", "/admin/etiqueta"].includes(url.pathname)) {
         if (!ADMIN(usuario)) return paginaErro("Somente administradores.");
@@ -530,6 +532,16 @@ export default {
         }
         if (acao === "historico") await criarHistorico(env, usuario, num, form);
         return redirecionar(volta.startsWith("/") ? volta.replace(/[?&]novo=[^&#]*/, "") : `/processos/${num}`);
+      }
+      if (url.pathname === "/processos/preencher-partes") {
+        if (!editor) return paginaErro("Sem permissão.");
+        let total = { partes: 0, clientes: 0 };
+        for (let i = 0; i < 4; i++) {
+          const r = await preencherPartesEClientes(env.DB, 400);
+          total.partes += r.partes; total.clientes += r.clientes;
+          if (!r.partes && !r.clientes) break;
+        }
+        return redirecionar(`/processos?msg=${encodeURIComponent(`${total.partes} processos com partes preenchidas e ${total.clientes} clientes vinculados automaticamente. Confira os marcados como "automático".`)}`);
       }
       if (url.pathname === "/processos/novo") {
         if (!editor) return paginaErro("Sem permissão.");
