@@ -147,7 +147,7 @@ export async function importarAstrea(db, linhas) {
       const criadoC = data(r["Data de Criação"]);
       await db.prepare(`INSERT INTO processos (numero, numero_mascara, titulo, classe, tipo, cliente_id, cliente_origem, etiquetas, observacoes, responsavel, status, criado_em, criado_por)
         VALUES (?, ?, ?, ?, 'caso', ?, 'manual', ?, ?, ?, 'ativo', COALESCE(?, datetime('now')), 'importação Astrea')`)
-        .bind(c.numero, c.mascara, titulo, r["Ação"] || "Caso extrajudicial", cid, JSON.stringify(etq), obs, resp(r["Responsável"]), criadoC ? `${criadoC} 12:00:00` : null).run();
+        .bind(c.numero, c.mascara, titulo, r["Ação"] || "Caso", cid, JSON.stringify(etq), obs, resp(r["Responsável"]), criadoC ? `${criadoC} 12:00:00` : null).run();
       rel.casos = (rel.casos || 0) + 1;
       continue;
     }

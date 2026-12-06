@@ -501,7 +501,7 @@ export default {
           const linhas = await lerPlanilha(await arq.arrayBuffer());
           const r = await importarAstrea(env.DB, linhas);
           const pt = await preencherPartesEClientes(env.DB, 400);
-          msg = `Importação concluída: ${r.lidas} linhas lidas, ${r.novos} processos novos, ${r.atualizados} já existentes completados, ${r.clientes} clientes criados, ${r.mesclados} linhas repetidas mescladas, ${r.vinculados} incidentes vinculados ao principal (vínculo automático, conferir), ${r.casos || 0} casos extrajudiciais cadastrados${r.casosExistentes ? ` (${r.casosExistentes} já existiam)` : ""}.${pt.partes ? ` ${pt.partes} processos tiveram partes completadas pelas publicações.` : ""}`
+          msg = `Importação concluída: ${r.lidas} linhas lidas, ${r.novos} processos novos, ${r.atualizados} já existentes completados, ${r.clientes} clientes criados, ${r.mesclados} linhas repetidas mescladas, ${r.vinculados} incidentes vinculados ao principal (vínculo automático, conferir), ${r.casos || 0} casos cadastrados${r.casosExistentes ? ` (${r.casosExistentes} já existiam)` : ""}.${pt.partes ? ` ${pt.partes} processos tiveram partes completadas pelas publicações.` : ""}`
             + (r.ignorados.length ? `\nNão importados (${r.ignorados.length}):\n- ${r.ignorados.join("\n- ")}` : "");
         } catch (e) {
           msg = `Falha na importação: ${e.message}`;

@@ -106,7 +106,7 @@ export async function telaProcessos(env, url) {
       return `<tr>
         <td><a href="/processos/${esc(p.numero)}"><strong>${esc(p.titulo || "Partes não identificadas")}</strong></a><br>
           <span class="meta">${esc(p.numero_mascara || mascara(p.numero))}${p.principal ? ` · incidente de <a href="/processos/${esc(p.principal)}">${esc(mascara(p.principal))}</a>` : ""}</span>
-          <div>${p.tipo === "caso" ? '<span class="tag" style="background:var(--azul);color:#fff">caso extrajudicial</span>' : ""}${tagsHtml(tags, cores)}${p.status === "encerrado" ? '<span class="tag vermelha">encerrado</span>' : ""}</div></td>
+          <div>${p.tipo === "caso" ? '<span class="tag" style="background:var(--azul);color:#fff">caso</span>' : ""}${tagsHtml(tags, cores)}${p.status === "encerrado" ? '<span class="tag vermelha">encerrado</span>' : ""}</div></td>
         <td>${p.cliente_nome ? `<a href="/clientes/${p.cliente_id}">${esc(p.cliente_nome)}</a>` : '<span class="meta">sem cliente</span>'}</td>
         <td>${esc(p.classe || "")}<br><span class="meta">${esc(p.tribunal || "")} · ${esc(p.orgao || "")}</span></td>
         <td class="n">${p.incidentes || 0}</td>
@@ -130,7 +130,7 @@ export async function telaProcessos(env, url) {
     <div class="filtros">
       <a href="/processos?status=ativo" class="${status === "ativo" && !semCliente ? "ativo" : ""}">Ativos (${tot?.ativos || 0})</a>
       <a href="/processos?status=encerrado" class="${status === "encerrado" ? "ativo" : ""}">Encerrados (${tot?.encerrados || 0})</a>
-      <a href="/processos?status=todos&tipo=caso" class="${tipoF === "caso" ? "ativo" : ""}">Casos extrajudiciais (${tot?.casos || 0})</a>
+      <a href="/processos?status=todos&tipo=caso" class="${tipoF === "caso" ? "ativo" : ""}">Casos (${tot?.casos || 0})</a>
       <a href="/processos?status=todos" class="${status === "todos" ? "ativo" : ""}">Todos (${tot?.todos || 0})</a>
       <a href="/processos?status=ativo&sem_cliente=1" class="${semCliente ? "ativo" : ""}">Sem cliente</a>
     </div>
@@ -139,9 +139,9 @@ export async function telaProcessos(env, url) {
       <tr><th>Título / processo</th><th>Cliente</th><th>Ação / foro</th><th style="text-align:right">Incidentes</th><th>Últ. mov.</th></tr>
       ${linhas || '<tr><td colspan="5" class="vazio">Nenhum processo nesta lista.</td></tr>'}
     </table></div>
-    <div class="painel" id="novo"><h2>Nova pasta</h2><div class="sub">Processo que ainda não teve publicação no DJEN, ou caso extrajudicial (sem número, acompanhado à mão)</div>
+    <div class="painel" id="novo"><h2>Nova pasta</h2><div class="sub">Processo que ainda não teve publicação no DJEN, ou caso (sem número, acompanhado à mão)</div>
       <form class="linha" method="post" action="/processos/novo">
-        <label>Tipo<select name="tipo" onchange="var c=this.value==='caso';var n=this.form.numero;n.required=!c;n.parentNode.style.display=c?'none':''"><option value="processo">Processo judicial</option><option value="caso">Caso extrajudicial</option></select></label>
+        <label>Tipo<select name="tipo" onchange="var c=this.value==='caso';var n=this.form.numero;n.required=!c;n.parentNode.style.display=c?'none':''"><option value="processo">Processo judicial</option><option value="caso">Caso</option></select></label>
         <label>Número do processo<input name="numero" required></label>
         <label style="flex:1">Título (cliente x parte contrária)<input name="titulo"></label>
         <label>Classe<input name="classe" placeholder="Ex.: Procedimento Comum Cível"></label>
@@ -154,7 +154,7 @@ export async function criarPasta(env, form, usuario) {
   if (form.get("tipo") === "caso") {
     const c = await novoNumeroCaso(env.DB);
     await env.DB.prepare("INSERT INTO processos (numero, numero_mascara, titulo, classe, tipo, ultima_mov, criado_por, observacoes) VALUES (?, ?, ?, ?, 'caso', date('now'), ?, ?)")
-      .bind(c.numero, c.mascara, str(form, "titulo") || "Caso extrajudicial", str(form, "classe") || "Caso extrajudicial", usuario?.email || null, str(form, "orgao")).run();
+      .bind(c.numero, c.mascara, str(form, "titulo") || "Caso", str(form, "classe") || "Caso", usuario?.email || null, str(form, "orgao")).run();
     return c.numero;
   }
   const numero = soDigitos(form.get("numero"));
@@ -310,7 +310,7 @@ export async function telaProcesso(env, numero, usuarios, usuario, podeEditar, a
 
   const cabecalho = `<style>${CSS_PASTA}</style>
     <div class="cab"><div class="info">
-      <div><b>${p.tipo === "caso" ? "Caso" : "Processo"}</b> ${esc(p.numero_mascara || mascara(p.numero))}${p.tipo === "caso" ? ' <span class="tag" style="background:var(--azul);color:#fff">caso extrajudicial</span>' : ""}${p.link_tribunal ? ` · <a href="${esc(p.link_tribunal)}" target="_blank" rel="noopener">abrir no tribunal</a>` : ""}</div>
+      <div><b>${p.tipo === "caso" ? "Caso" : "Processo"}</b> ${esc(p.numero_mascara || mascara(p.numero))}${p.tipo === "caso" ? ' <span class="tag" style="background:var(--azul);color:#fff">caso</span>' : ""}${p.link_tribunal ? ` · <a href="${esc(p.link_tribunal)}" target="_blank" rel="noopener">abrir no tribunal</a>` : ""}</div>
       <div><b>Cliente</b> ${cliente ? `<a href="/clientes/${cliente.id}">${esc(cliente.nome)}</a>` : '<span class="meta">não vinculado</span>'}
         ${cliente && p.cliente_origem === "automatico" ? `<span class="tag ocre" title="Vinculado automaticamente pela regra: autor pessoa física x plataforma">automático · conferir</span>${podeEditar
           ? `<form method="post" action="/processos/${esc(p.numero)}/cliente" style="display:inline;margin-left:4px">${oculto}<input type="hidden" name="cliente_id" value="${cliente.id}"><button class="claro" style="padding:2px 8px;font-size:12px">Confirmar</button></form>` : ""}` : ""}
