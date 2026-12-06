@@ -285,6 +285,7 @@ export async function telaProcesso(env, numero, usuarios, usuario, podeEditar, a
         <a href="?aba=${aba}&novo=documento#novo-documento">Documento ou link</a>
         <hr>
         <a href="?aba=resumo#incidentes">Recurso ou desdobramento</a>
+        <a href="#etiquetas-pasta" onclick="var d=document.getElementById('etiquetas-pasta');if(d)d.open=true">Etiquetas</a>
         <a href="?aba=dados">Editar dados</a>
       </div></details>`
     : "";
@@ -307,7 +308,12 @@ export async function telaProcesso(env, numero, usuarios, usuario, podeEditar, a
             <option value="">não definido</option>${usuarios.map((u) => `<option value="${esc(u.email)}" ${u.email === p.responsavel ? "selected" : ""}>${esc(u.nome)}</option>`).join("")}</select></form>`
         : esc(nomes[p.responsavel] || "não definido")}</div>
       <div><b>Criado por</b> ${esc(criador)}</div>
-      <div style="margin-top:6px">${tagsHtml(tags, cores)}</div>
+      <div style="margin-top:6px"><b>Etiquetas</b> ${tagsHtml(tags, cores) || '<span class="meta">nenhuma</span>'}
+        ${podeEditar ? `<details class="inline-edit" id="etiquetas-pasta"><summary>🏷 ${tags.length ? "editar" : "adicionar"}</summary>
+          <form method="post" action="/processos/${esc(p.numero)}/etiquetas">${oculto}
+            <div style="display:flex;flex-wrap:wrap;gap:8px;max-width:640px">${etiquetasBanco.map(({ nome: e }) => `<label style="display:flex;gap:4px;align-items:center;flex-direction:row"><input type="checkbox" name="e" value="${esc(e)}" ${tags.includes(e) ? "checked" : ""}>${tagsHtml([e], cores)}</label>`).join("")}</div>
+            <input name="novas" placeholder="Nova etiqueta (separe várias por vírgula)">
+            <button class="ocre">Salvar etiquetas</button></form></details>` : ""}</div>
     </div>${menuMais}</div>
     ${!cliente && sugerido && podeEditar ? `<div class="aviso">Cliente provável: <strong>${esc(sugerido.nome)}</strong> (mesmo nome do autor).
         <form method="post" action="/processos/${esc(p.numero)}/cliente" style="display:inline;margin-left:8px">${oculto}
