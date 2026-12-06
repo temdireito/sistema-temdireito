@@ -129,6 +129,14 @@ const ESQUEMA = [
     criado_por TEXT,
     criado_em TEXT NOT NULL DEFAULT (datetime('now'))
   )`,
+  `CREATE TABLE IF NOT EXISTS uso (
+    email TEXT NOT NULL,
+    dia TEXT NOT NULL,
+    hora INTEGER NOT NULL,
+    minutos INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (email, dia, hora)
+  )`,
+  `CREATE TABLE IF NOT EXISTS uso_ultimo (email TEXT PRIMARY KEY, ts INTEGER NOT NULL)`,
   `CREATE TABLE IF NOT EXISTS tarefa_itens (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     tarefa_id INTEGER NOT NULL,

@@ -372,8 +372,43 @@ async function visaoGeral(env, url, usuarios, hoje) {
   const c10 = cartao("Entregas para revisão (prazos)", "Produção de quem elabora a peça: conta quando o prazo vai para Revisão. Reentregas são as peças enviadas de novo depois de devolvidas para correção.",
     formFiltros(url, ["ent_p", "ent_resp", "ent_dia"], seletor("ent_p", [[7, "Últimos 7 dias"], [14, "Últimos 14 dias"], [30, "Últimos 30 dias"]], ep)) + tabelaE + detalheE, "entregas");
 
-  return `${c10}<div style="height:18px"></div>${c9}<div style="height:18px"></div><div class="ind-grade">${c1}${c2}</div><div style="height:18px"></div>${c3}<div style="height:18px"></div>
+  const cUso = await cartaoUso(env, url, usuarios, hoje);
+  return `${c10}<div style="height:18px"></div>${c9}<div style="height:18px"></div>${cUso}<div style="height:18px"></div><div class="ind-grade">${c1}${c2}</div><div style="height:18px"></div>${c3}<div style="height:18px"></div>
     <div class="ind-grade">${c5}${c6}</div><div style="height:18px"></div><div class="ind-grade">${c4}${c7}</div><div style="height:18px"></div>${c8}`;
+}
+
+// ---------------- Tempo de uso do sistema ----------------
+async function cartaoUso(env, url, usuarios, hoje, soEmail = null) {
+  const per = Math.max(1, Math.min(90, Number(url.searchParams.get("uso_p")) || 7));
+  const ini = somaDias(hoje, -(per - 1));
+  const { results } = await env.DB.prepare(`SELECT email, dia, hora, minutos FROM uso WHERE dia >= ?${soEmail ? " AND email = ?" : ""}`).bind(...(soEmail ? [ini, soEmail] : [ini])).all();
+  const lista = soEmail ? usuarios.filter((u) => u.email === soEmail) : usuarios;
+  const H = Array.from({ length: 18 }, (_, i) => i + 6); // 6h às 23h
+  const dados = lista.map((u) => {
+    const meus = results.filter((r) => r.email === u.email);
+    const total = meus.reduce((s, r) => s + r.minutos, 0);
+    const dias = new Set(meus.map((r) => r.dia));
+    const porHora = Object.fromEntries(H.map((h) => [h, meus.filter((r) => r.hora === h).reduce((s, r) => s + r.minutos, 0)]));
+    const porDia = {};
+    for (const r of meus) (porDia[r.dia] ||= []).push(r.hora);
+    const ini = Object.values(porDia).map((hs) => Math.min(...hs)), fim = Object.values(porDia).map((hs) => Math.max(...hs));
+    const media = (a) => (a.length ? Math.round(a.reduce((s, x) => s + x, 0) / a.length) : null);
+    const pico = Object.entries(porHora).sort((a, b) => b[1] - a[1])[0];
+    return { u, total, dias: dias.size, porHora, inicio: media(ini), fim: media(fim), pico: pico && pico[1] ? Number(pico[0]) : null };
+  });
+  const maxH = Math.max(1, ...dados.flatMap((d) => Object.values(d.porHora)));
+  const hm = (m) => (m ? `${Math.floor(m / 60)}h${String(m % 60).padStart(2, "0")}` : "0h00");
+  const cor = (m) => (m ? `rgba(31,127,184,${0.15 + 0.85 * (m / maxH)})` : "#F4F1EA");
+  const tabela = `<div style="overflow-x:auto"><table class="prod"><tr><th style="text-align:left">Colaborador</th><th>Tempo no período</th><th>Dias com uso</th><th>Média por dia</th><th>Início típico</th><th>Fim típico</th><th>Hora de pico</th>
+      ${H.map((h) => `<th style="padding:4px 2px;font-size:11px">${h}h</th>`).join("")}</tr>
+    ${dados.map((d) => `<tr><td style="text-align:left;white-space:nowrap">${esc(d.u.nome)}</td><td style="text-align:center;font-weight:600">${hm(d.total)}</td><td style="text-align:center">${d.dias}</td>
+      <td style="text-align:center">${hm(d.dias ? Math.round(d.total / d.dias) : 0)}</td><td style="text-align:center">${d.inicio !== null ? d.inicio + "h" : "—"}</td><td style="text-align:center">${d.fim !== null ? d.fim + 1 + "h" : "—"}</td>
+      <td style="text-align:center">${d.pico !== null ? d.pico + "h–" + (d.pico + 1) + "h" : "—"}</td>
+      ${H.map((h) => `<td title="${esc(d.u.nome)} · ${h}h–${h + 1}h: ${hm(d.porHora[h])} no período" style="background:${cor(d.porHora[h])};padding:0;min-width:22px;border:1px solid #fff"></td>`).join("")}</tr>`).join("")}
+  </table></div>`;
+  return cartao(soEmail ? "Meu tempo de uso do sistema" : "Tempo de uso do sistema por colaborador",
+    "Minutos com o sistema aberto e em uso (aba visível e com interação nos últimos 2 minutos). Mede presença no sistema, não produtividade. A cor mostra em quais horários cada pessoa mais usa.",
+    formFiltros(url, ["uso_p"], seletor("uso_p", [[1, "Hoje"], [7, "Últimos 7 dias"], [30, "Últimos 30 dias"], [90, "Últimos 90 dias"]], per)) + tabela, "uso");
 }
 
 // ---------------- Gestão estratégica ----------------
@@ -455,6 +490,7 @@ async function pessoais(env, url, usuario, usuarios, hoje, admin) {
       <div><div class="r">Concluídas até a data</div><div class="v">${r?.feitas ? Math.round(((r.noprazo || 0) / r.feitas) * 100) + "%" : "—"}</div></div>
       ${tipos.map((t) => `<div><div class="r">${ROTULO_QUADRO[t.quadro] || t.quadro}s</div><div class="v">${t.n}</div></div>`).join("")}</div>`, "producao")}
     </div><div style="height:18px"></div>
+    <div style="height:18px"></div>${await cartaoUso(env, url, usuarios, hoje, quem)}<div style="height:18px"></div>
     ${cartao("Concluídas por dia", "Últimos 30 dias", linhas([{ nome: "Concluídas", cor: C.azul, valores: serie }], dias) + tabela(["Dia", "Concluídas"], dias.map((d, i) => [formatarData(d), serie[i]]).filter((l) => l[1])), "por-dia")}`;
 }
 

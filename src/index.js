@@ -534,6 +534,18 @@ export default {
       // Bloqueia envio de formulários vindos de outros sites.
       const origem = request.headers.get("Origin");
       if (origem && origem !== url.origin) return paginaErro("Origem não permitida.", 403);
+      if (url.pathname === "/uso") {
+        // Conta no máximo 1 minuto a cada 50 s por pessoa, mesmo com várias abas abertas.
+        const agora = Date.now();
+        const r = await env.DB.prepare("INSERT INTO uso_ultimo (email, ts) VALUES (?, ?) ON CONFLICT(email) DO UPDATE SET ts = excluded.ts WHERE uso_ultimo.ts <= ?")
+          .bind(usuario.email, agora, agora - 50000).run();
+        if (r.meta.changes) {
+          const sp = new Date(agora - 3 * 3600_000);
+          await env.DB.prepare("INSERT INTO uso (email, dia, hora, minutos) VALUES (?, ?, ?, 1) ON CONFLICT(email, dia, hora) DO UPDATE SET minutos = minutos + 1")
+            .bind(usuario.email, sp.toISOString().slice(0, 10), sp.getUTCHours()).run();
+        }
+        return new Response(null, { status: 204 });
+      }
       if (usuario.papel === "leitura") return paginaErro("Seu perfil é somente leitura.");
       const form = await request.formData().catch(() => new FormData());
       let m;

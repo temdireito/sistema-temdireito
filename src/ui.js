@@ -108,6 +108,10 @@ export function paginaModal({ titulo, corpo }) {
   );
 }
 
+// Registro de tempo de uso: 1 minuto a cada 60 s com a aba visível e alguma interação nos últimos 2 minutos.
+const SCRIPT_USO = `<script>(function(){var ult=Date.now();["mousemove","keydown","click","scroll","touchstart"].forEach(function(e){addEventListener(e,function(){ult=Date.now()},{passive:true})});
+setInterval(function(){if(document.visibilityState==="visible"&&Date.now()-ult<120000){fetch("/uso",{method:"POST",keepalive:true}).catch(function(){})}},60000);})();</script>`;
+
 const SCRIPT_MODAL = `<dialog id="janela" style="border:0;border-radius:12px;padding:0;width:min(920px,94vw);height:min(86vh,900px);box-shadow:0 20px 60px rgba(8,51,67,.35)">
 <div style="display:flex;justify-content:flex-end;padding:6px 8px;background:var(--azul)"><button type="button" onclick="document.getElementById('janela').close()" style="padding:4px 12px">Fechar ✕</button></div>
 <iframe id="janela-frame" allow="clipboard-write" style="border:0;width:100%;height:calc(100% - 40px)"></iframe></dialog>
@@ -150,7 +154,7 @@ export function pagina({ titulo, subtitulo = "", usuario, ativo, corpo, contador
 <div class="conteudo">
   <div class="topo"><h1>${esc(titulo)}</h1>${subtitulo ? `<span class="sub">${esc(subtitulo)}</span>` : ""}</div>
   <main>${corpo}</main>
-</div>${SCRIPT_MODAL}</body></html>`,
+</div>${SCRIPT_MODAL}${SCRIPT_USO}</body></html>`,
     { headers: { "content-type": "text/html; charset=utf-8" } }
   );
 }
