@@ -28,6 +28,7 @@ import { preencherPartesEClientes } from "./partes.js";
 import { telaIndicadores } from "./indicadores.js";
 import { importarAstrea, lerPlanilha } from "./importar.js";
 import { pesquisar, telaJurisprudencia } from "./jurisprudencia.js";
+import { adicionarTratamento, concluirPublicacao, exportarPublicacoes, removerTratamento, telaListaPublicacoes, telaPublicacao } from "./publicacoes.js";
 import { rotuloPerfil, salvarPeca, salvarEtiquetaAdmin, salvarUsuario, sincronizarCloudflare, telaAdmin } from "./admin.js";
 
 const PODE_LER = (u) => u.le_publicacoes === 1 || u.papel === "admin";
@@ -362,7 +363,7 @@ async function classificarUma(env, usuario, id) {
       await env.DB.prepare("UPDATE publicacoes SET ia_erro = ? WHERE id = ?").bind(String(e.message).slice(0, 300), id).run();
     }
   }
-  return redirecionar("/publicacoes");
+  return redirecionar(`/publicacoes/${encodeURIComponent(id)}`);
 }
 
 async function rodarCaptura(env, origem, limiteIa) {
@@ -578,6 +579,15 @@ export default {
         return redirecionar(`/admin?msg=${encodeURIComponent(msg)}`);
       }
       if ((m = url.pathname.match(/^\/publicacoes\/([^/]+)\/confirmar$/))) return confirmarPublicacao(env, usuario, m[1], form);
+      if ((m = url.pathname.match(/^\/publicacoes\/([^/]+)\/(tratamento|remover-tratamento|concluir)$/))) {
+        if (!PODE_LER(usuario)) return paginaErro("Somente quem lê as publicações pode tratá-las.");
+        const pid = decodeURIComponent(m[1]);
+        let erro = null;
+        if (m[2] === "tratamento") erro = await adicionarTratamento(env, usuario, pid, form, criarHistorico);
+        if (m[2] === "remover-tratamento") await removerTratamento(env, usuario, pid, form);
+        if (m[2] === "concluir") { erro = await concluirPublicacao(env, usuario, pid); if (!erro) return redirecionar("/publicacoes"); }
+        return redirecionar(`/publicacoes/${encodeURIComponent(pid)}${erro ? `?erro=${encodeURIComponent(erro)}` : ""}`);
+      }
       if ((m = url.pathname.match(/^\/publicacoes\/([^/]+)\/sem-providencia$/))) return marcarSemProvidencia(env, usuario, m[1]);
       if ((m = url.pathname.match(/^\/publicacoes\/([^/]+)\/classificar$/))) return classificarUma(env, usuario, m[1]);
       if ((m = url.pathname.match(/^\/tarefas\/(\d+)\/mover$/))) return moverTarefa(env, usuario, Number(m[1]), form);
@@ -675,13 +685,25 @@ export default {
     }
 
     if (url.pathname === "/") return telaInicio(env, usuario);
-    if (url.pathname === "/publicacoes") return telaPublicacoes(env, usuario, url);
+    let mp;
+    if (url.pathname === "/publicacoes") {
+      const usuarios = await listaUsuarios(env.DB);
+      const corpo = await telaListaPublicacoes(env, usuario, url, usuarios);
+      return pagina({ titulo: "Publicações", subtitulo: "Captura diária do DJEN", usuario, ativo: "publicacoes", corpo, contadores: await contadores(env, usuario) });
+    }
+    if (url.pathname === "/publicacoes/exportar") return exportarPublicacoes(env, url);
+    if ((mp = url.pathname.match(/^\/publicacoes\/([^/]+)$/))) {
+      const usuarios = await listaUsuarios(env.DB);
+      const r = await telaPublicacao(env, usuario, decodeURIComponent(mp[1]), usuarios, PODE_LER(usuario), ["prazo", "audiencia", "tarefa", "evento", "historico", "kit"].includes(url.searchParams.get("novo")) ? url.searchParams.get("novo") : "");
+      if (!r) return paginaErro("Publicação não encontrada.", 404);
+      const erro = url.searchParams.get("erro");
+      return pagina({ titulo: r.titulo, subtitulo: "Tratamento da publicação", usuario, ativo: "publicacoes", corpo: (erro ? `<div class="alerta">${esc(erro.slice(0, 400))}</div>` : "") + r.corpo, contadores: await contadores(env, usuario) });
+    }
     if (url.pathname === "/kanban") return telaKanban(env, usuario, url);
     if (url.pathname === "/processos") {
       const corpo = await telaProcessos(env, url);
       return pagina({ titulo: "Processos e casos", subtitulo: "Uma pasta por processo", usuario, ativo: "processos", corpo, contadores: await contadores(env, usuario) });
     }
-    let mp;
     if ((mp = url.pathname.match(/^\/processos\/(\d+)$/))) {
       const usuarios = await listaUsuarios(env.DB);
       const r = await telaProcesso(env, mp[1], usuarios, usuario, EDITOR(usuario),

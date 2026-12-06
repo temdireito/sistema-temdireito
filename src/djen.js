@@ -66,8 +66,8 @@ export async function capturarDjen(env, diasParaTras = 4) {
   const ins = env.DB.prepare(
     `INSERT OR IGNORE INTO publicacoes
      (id, data_disponibilizacao, data_publicacao, tribunal, processo, processo_mascara,
-      tipo_comunicacao, orgao, classe, texto, sigiloso, partes)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      tipo_comunicacao, orgao, classe, texto, sigiloso, partes, meio)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
   );
   const upProc = env.DB.prepare(
     `INSERT INTO processos (numero, numero_mascara, titulo, polo_ativo, polo_passivo, tribunal, orgao, classe, ultima_mov)
@@ -118,7 +118,8 @@ export async function capturarDjen(env, diasParaTras = 4) {
         item.nomeClasse || null,
         texto.slice(0, 60000),
         sigiloso,
-        JSON.stringify(dest.map((d) => ({ nome: d.nome, polo: d.polo })))
+        JSON.stringify(dest.map((d) => ({ nome: d.nome, polo: d.polo }))),
+        item.meiocompleto || (item.meio === "D" ? "Diário de Justiça Eletrônico Nacional" : item.meio === "E" ? "Plataforma de Editais" : item.meio || null)
       )
     );
   }

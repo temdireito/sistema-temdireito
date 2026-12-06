@@ -270,6 +270,7 @@ export async function garantirEsquema(db) {
     "ALTER TABLE processos ADD COLUMN criado_por TEXT",
     "ALTER TABLE processos ADD COLUMN cliente_origem TEXT",
     "ALTER TABLE publicacoes ADD COLUMN jur_json TEXT",
+    "ALTER TABLE publicacoes ADD COLUMN meio TEXT",
     "ALTER TABLE processos ADD COLUMN tipo TEXT NOT NULL DEFAULT 'processo'",
     "ALTER TABLE tarefas ADD COLUMN tipo TEXT",
     "ALTER TABLE tarefas ADD COLUMN hora TEXT",
