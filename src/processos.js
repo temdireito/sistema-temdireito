@@ -238,10 +238,12 @@ export async function telaProcesso(env, numero, usuarios, usuario, podeEditar, a
   const { results: pubs } = await env.DB.prepare(
     `SELECT * FROM publicacoes WHERE processo IN (${marcas}) ORDER BY data_disponibilizacao DESC LIMIT 200`
   ).bind(...numeros).all();
+  // Colaboradores veem somente as atividades atribuídas a eles.
+  const soMinhas = usuario.papel !== "admin";
   const { results: tarefas } = await env.DB.prepare(
     `SELECT * FROM tarefas WHERE REPLACE(REPLACE(REPLACE(COALESCE(processo,''),'-',''),'.',''),' ','') IN (${marcas})
-     ORDER BY prazo_interno IS NULL, prazo_interno`
-  ).bind(...numeros).all();
+     ${soMinhas ? "AND responsavel = ?" : ""} ORDER BY prazo_interno IS NULL, prazo_interno`
+  ).bind(...numeros, ...(soMinhas ? [usuario.email] : [])).all();
   const { results: hist } = await env.DB.prepare(
     `SELECT * FROM historicos WHERE processo IN (${marcas}) ORDER BY COALESCE(data, criado_em) DESC`
   ).bind(...numeros).all();

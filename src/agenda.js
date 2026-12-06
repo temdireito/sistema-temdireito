@@ -26,13 +26,26 @@ export async function telaAgenda(env, usuario, url, usuarios, hoje, admin) {
   const resp = admin ? url.searchParams.get("responsavel") || "" : usuario.email;
   const nomes = Object.fromEntries(usuarios.map((u) => [u.email, u.nome]));
 
-  const inicio = new Date(Date.UTC(ano, mes - 1, 1));
-  const gradeInicio = new Date(inicio);
-  gradeInicio.setUTCDate(1 - inicio.getUTCDay());
-  const fimMes = new Date(Date.UTC(ano, mes, 0));
-  const gradeFim = new Date(fimMes);
-  gradeFim.setUTCDate(fimMes.getUTCDate() + (6 - fimMes.getUTCDay()));
+  const vista = ["semana", "dia"].includes(url.searchParams.get("vista")) ? url.searchParams.get("vista") : "mes";
+  const diaRef = /^\d{4}-\d{2}-\d{2}$/.test(url.searchParams.get("dia") || "") ? url.searchParams.get("dia") : hoje;
   const iso = (d) => d.toISOString().slice(0, 10);
+  let gradeInicio, gradeFim;
+  if (vista === "mes") {
+    const inicio = new Date(Date.UTC(ano, mes - 1, 1));
+    gradeInicio = new Date(inicio);
+    gradeInicio.setUTCDate(1 - inicio.getUTCDay());
+    const fimMes = new Date(Date.UTC(ano, mes, 0));
+    gradeFim = new Date(fimMes);
+    gradeFim.setUTCDate(fimMes.getUTCDate() + (6 - fimMes.getUTCDay()));
+  } else if (vista === "semana") {
+    gradeInicio = new Date(diaRef + "T00:00:00Z");
+    gradeInicio.setUTCDate(gradeInicio.getUTCDate() - gradeInicio.getUTCDay());
+    gradeFim = new Date(gradeInicio);
+    gradeFim.setUTCDate(gradeFim.getUTCDate() + 6);
+  } else {
+    gradeInicio = new Date(diaRef + "T00:00:00Z");
+    gradeFim = new Date(gradeInicio);
+  }
 
   let sql = "SELECT * FROM tarefas WHERE prazo_interno BETWEEN ? AND ?";
   const params = [iso(gradeInicio), iso(gradeFim)];
@@ -60,7 +73,7 @@ export async function telaAgenda(env, usuario, url, usuarios, hoje, admin) {
       })
       .join("");
     const classes = [
-      d.getUTCMonth() + 1 !== mes ? "fora" : "",
+      vista === "mes" && d.getUTCMonth() + 1 !== mes ? "fora" : "",
       dia === hoje ? "hoje" : "",
       feriados[dia] ? "feriado" : "",
     ].join(" ");
@@ -71,9 +84,16 @@ export async function telaAgenda(env, usuario, url, usuarios, hoje, admin) {
 
   const ant = new Date(Date.UTC(ano, mes - 2, 1)).toISOString().slice(0, 7);
   const prox = new Date(Date.UTC(ano, mes, 1)).toISOString().slice(0, 7);
-  const q = (m) => `/agenda?mes=${m}${resp && admin ? `&responsavel=${encodeURIComponent(resp)}` : ""}`;
+  const filtroResp = resp && admin ? `&responsavel=${encodeURIComponent(resp)}` : "";
+  const q = (m) => `/agenda?mes=${m}${filtroResp}`;
+  const desloca = (dias) => {
+    const d = new Date(diaRef + "T00:00:00Z");
+    d.setUTCDate(d.getUTCDate() + dias);
+    return iso(d);
+  };
+  const qv = (v, dia) => `/agenda?vista=${v}&dia=${dia}${filtroResp}`;
   const filtro = admin
-    ? `<form method="get" class="linha" style="margin:0"><input type="hidden" name="mes" value="${mesParam}">
+    ? `<form method="get" class="linha" style="margin:0"><input type="hidden" name="mes" value="${mesParam}"><input type="hidden" name="vista" value="${vista}"><input type="hidden" name="dia" value="${diaRef}">
         <label>Responsável<select name="responsavel" onchange="this.form.submit()"><option value="">Todos</option>${usuarios
           .map((u) => `<option value="${esc(u.email)}" ${u.email === resp ? "selected" : ""}>${esc(u.nome)}</option>`)
           .join("")}</select></label></form>`
@@ -81,15 +101,23 @@ export async function telaAgenda(env, usuario, url, usuarios, hoje, admin) {
 
   return `<style>${CSS_AGENDA}</style>
     <div class="filtros">
-      <a href="${q(ant)}">← ${MESES[(mes + 10) % 12]}</a>
-      <strong style="font-size:18px;text-transform:capitalize">${MESES[mes - 1]} de ${ano}</strong>
-      <a href="${q(prox)}">${MESES[mes % 12]} →</a>
-      <a href="/agenda">Hoje</a>
+      <a href="/agenda?mes=${mesParam}${filtroResp}" class="${vista === "mes" ? "ativo" : ""}">Mês</a>
+      <a href="${qv("semana", diaRef)}" class="${vista === "semana" ? "ativo" : ""}">Semana</a>
+      <a href="${qv("dia", diaRef)}" class="${vista === "dia" ? "ativo" : ""}">Dia</a>
+      <span style="width:12px"></span>
+      ${vista === "mes"
+        ? `<a href="${q(ant)}">← ${MESES[(mes + 10) % 12]}</a>
+           <strong style="font-size:18px;text-transform:capitalize">${MESES[mes - 1]} de ${ano}</strong>
+           <a href="${q(prox)}">${MESES[mes % 12]} →</a>`
+        : `<a href="${qv(vista, desloca(vista === "semana" ? -7 : -1))}">← anterior</a>
+           <strong style="font-size:18px">${vista === "semana" ? `Semana de ${iso(gradeInicio).split("-").reverse().join("/")}` : diaRef.split("-").reverse().join("/")}</strong>
+           <a href="${qv(vista, desloca(vista === "semana" ? 7 : 1))}">próxima →</a>`}
+      <a href="${vista === "mes" ? "/agenda" : qv(vista, hoje)}">Hoje</a>
       ${filtro}
     </div>
     <div class="legenda">
       <span style="--c:var(--azul)">Prazos</span><span style="--c:var(--ocre)">Iniciais</span>
       <span style="--c:var(--roxo)">Audiências</span><span style="--c:var(--cinza)">Eventos</span><span style="--c:var(--alerta)">Contorno vermelho: atrasada</span>
     </div>
-    <div class="cal">${celulas}</div>`;
+    <div class="cal" style="${vista === "dia" ? "grid-template-columns:1fr" : ""}">${vista === "dia" ? celulas.replace(/<div class="dsem">[^<]*<\/div>/g, "") : celulas}</div>`;
 }

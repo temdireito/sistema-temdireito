@@ -3,6 +3,7 @@
 // Azul Marinho #083343 · Cinza-azulado #788887 · Laranja Ocre #DE8D31 · Off White #F0E5CE · Roxo #5B189B
 // Fontes: Ubuntu (corpo), EB Garamond itálico (subtítulos). YU Gothic (títulos) não existe para web: usamos Ubuntu Medium.
 import { LOGO } from "./logo.js";
+import { rotuloPerfil } from "./admin.js";
 
 export function esc(v) {
   return String(v ?? "")
@@ -92,7 +93,7 @@ button.claro{background:var(--off);color:var(--azul)}
 `;
 
 const ICONES = {
-  inicio: "▦", publicacoes: "▤", processos: "▣", clientes: "◉", agenda: "▥", prazos: "◫", iniciais: "✎", audiencias: "◷",
+  inicio: "▦", publicacoes: "▤", processos: "▣", clientes: "◉", agenda: "▥", admin: "⚙", prazos: "◫", iniciais: "✎", audiencias: "◷",
 };
 
 export function pagina({ titulo, subtitulo = "", usuario, ativo, corpo, contadores = {} }) {
@@ -118,7 +119,8 @@ export function pagina({ titulo, subtitulo = "", usuario, ativo, corpo, contador
   ${link("/kanban?quadro=prazos", "Prazos", "prazos", contadores.atrasadas)}
   ${link("/kanban?quadro=iniciais", "Iniciais", "iniciais")}
   ${link("/kanban?quadro=audiencias", "Audiências", "audiencias")}
-  <div class="rodape">${usuario ? `${esc(usuario.nome)}<br>${usuario.papel === "admin" ? "Administrador" : "Estagiário"}` : ""}</div>
+  ${usuario?.papel === "admin" ? `<div class="secao">Escritório</div>${link("/admin", "Administração", "admin")}` : ""}
+  <div class="rodape">${usuario ? `${esc(usuario.nome)}<br>${esc(rotuloPerfil(usuario.papel))}` : ""}</div>
 </nav>
 <div class="conteudo">
   <div class="topo"><h1>${esc(titulo)}</h1>${subtitulo ? `<span class="sub">${esc(subtitulo)}</span>` : ""}</div>

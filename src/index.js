@@ -19,9 +19,11 @@ import {
 } from "./processos.js";
 import { criarCliente, editarCliente, nomeDoAutor, telaCliente, telaClientes, vincularAutomatico } from "./clientes.js";
 import { telaAgenda } from "./agenda.js";
+import { salvarUsuario, sincronizarCloudflare, telaAdmin } from "./admin.js";
 
 const PODE_LER = (u) => u.le_publicacoes === 1 || u.papel === "admin";
 const ADMIN = (u) => u.papel === "admin";
+const EDITOR = (u) => u.papel === "admin" || u.papel === "advogado" || u.le_publicacoes === 1;
 
 function hojeSP() {
   return new Date(Date.now() - 3 * 3600_000).toISOString().slice(0, 10);
@@ -378,7 +380,7 @@ async function telaKanban(env, usuario, url) {
     : `<span class="meta">Você vê apenas as suas tarefas.</span>`;
 
   const nova =
-    chave !== "prazos" || ADMIN(usuario)
+    usuario.papel !== "leitura" && (chave !== "prazos" || EDITOR(usuario))
       ? `<details><summary>+ Nova tarefa neste quadro</summary>
         <form class="linha" method="post" action="/tarefas">
           <input type="hidden" name="quadro" value="${chave}">
@@ -428,7 +430,7 @@ async function aprovarTarefa(env, usuario, id, form) {
 
 async function criarTarefa(env, usuario, form) {
   const chave = QUADROS[form.get("quadro")] ? String(form.get("quadro")) : "prazos";
-  if (chave === "prazos" && !ADMIN(usuario)) return paginaErro("Tarefas de prazo nascem das publicações.");
+  if (chave === "prazos" && !EDITOR(usuario)) return paginaErro("Tarefas de prazo nascem das publicações.");
   const titulo = String(form.get("titulo") || "").trim();
   if (!titulo) return redirecionar(`/kanban?quadro=${chave}`);
   const res = await env.DB.prepare(
@@ -458,8 +460,14 @@ export default {
       // Bloqueia envio de formulários vindos de outros sites.
       const origem = request.headers.get("Origin");
       if (origem && origem !== url.origin) return paginaErro("Origem não permitida.", 403);
+      if (usuario.papel === "leitura") return paginaErro("Seu perfil é somente leitura.");
       const form = await request.formData();
       let m;
+      if (url.pathname === "/admin/usuario" || url.pathname === "/admin/sincronizar") {
+        if (!ADMIN(usuario)) return paginaErro("Somente administradores.");
+        const msg = url.pathname === "/admin/usuario" ? await salvarUsuario(env, form, usuario) : await sincronizarCloudflare(env);
+        return redirecionar(`/admin?msg=${encodeURIComponent(msg)}`);
+      }
       if ((m = url.pathname.match(/^\/publicacoes\/([^/]+)\/confirmar$/))) return confirmarPublicacao(env, usuario, m[1], form);
       if ((m = url.pathname.match(/^\/publicacoes\/([^/]+)\/sem-providencia$/))) return marcarSemProvidencia(env, usuario, m[1]);
       if ((m = url.pathname.match(/^\/publicacoes\/([^/]+)\/classificar$/))) return classificarUma(env, usuario, m[1]);
@@ -467,7 +475,7 @@ export default {
       if ((m = url.pathname.match(/^\/tarefas\/(\d+)\/aprovar$/))) return aprovarTarefa(env, usuario, Number(m[1]), form);
       if (url.pathname === "/tarefas") return criarTarefa(env, usuario, form);
       const volta = String(form.get("volta") || "");
-      const editor = ADMIN(usuario) || PODE_LER(usuario);
+      const editor = EDITOR(usuario);
       if ((m = url.pathname.match(/^\/processos\/(\d+)\/(editar|etiquetas|cliente|criar-cliente|vincular-principal|adicionar-incidente|desvincular|encerrar|reabrir|atividade|historico)$/))) {
         if (!editor) return paginaErro("Sem permissão.");
         const [, num, acao] = m;
@@ -539,10 +547,15 @@ export default {
     let mp;
     if ((mp = url.pathname.match(/^\/processos\/(\d+)$/))) {
       const usuarios = await listaUsuarios(env.DB);
-      const r = await telaProcesso(env, mp[1], usuarios, usuario, ADMIN(usuario) || PODE_LER(usuario),
+      const r = await telaProcesso(env, mp[1], usuarios, usuario, EDITOR(usuario),
         url.searchParams.get("aba") || "resumo", url.searchParams.get("novo") || "");
       if (!r) return paginaErro("Processo não encontrado.", 404);
       return pagina({ titulo: r.titulo, subtitulo: "Pasta do processo", usuario, ativo: "processos", corpo: r.corpo, contadores: await contadores(env, usuario) });
+    }
+    if (url.pathname === "/admin") {
+      if (!ADMIN(usuario)) return paginaErro("Somente administradores.");
+      const corpo = await telaAdmin(env, (url.searchParams.get("msg") || "").slice(0, 300));
+      return pagina({ titulo: "Administração", subtitulo: "Equipe, perfis e acesso", usuario, ativo: "admin", corpo, contadores: await contadores(env, usuario) });
     }
     if (url.pathname === "/clientes") {
       const corpo = await telaClientes(env, url);
