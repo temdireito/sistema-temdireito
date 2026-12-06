@@ -136,6 +136,19 @@ const ESQUEMA = [
     minutos INTEGER NOT NULL DEFAULT 0,
     PRIMARY KEY (email, dia, hora)
   )`,
+  `CREATE TABLE IF NOT EXISTS movimentos (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    processo TEXT NOT NULL,
+    data TEXT NOT NULL,
+    codigo INTEGER,
+    nome TEXT,
+    complemento TEXT,
+    grau TEXT,
+    orgao TEXT,
+    criado_em TEXT NOT NULL DEFAULT (datetime('now')),
+    UNIQUE (processo, data, codigo, nome)
+  )`,
+  `CREATE INDEX IF NOT EXISTS idx_mov_proc ON movimentos(processo, data)`,
   `CREATE TABLE IF NOT EXISTS config (chave TEXT PRIMARY KEY, valor TEXT)`,
   `CREATE TABLE IF NOT EXISTS uso_ultimo (email TEXT PRIMARY KEY, ts INTEGER NOT NULL)`,
   `CREATE TABLE IF NOT EXISTS tarefa_itens (
@@ -281,6 +294,7 @@ export async function garantirEsquema(db) {
     "ALTER TABLE processos ADD COLUMN cliente_origem TEXT",
     "ALTER TABLE publicacoes ADD COLUMN jur_json TEXT",
     "ALTER TABLE publicacoes ADD COLUMN meio TEXT",
+    "ALTER TABLE processos ADD COLUMN datajud_sync_em TEXT",
     "ALTER TABLE processos ADD COLUMN tipo TEXT NOT NULL DEFAULT 'processo'",
     "ALTER TABLE tarefas ADD COLUMN tipo TEXT",
     "ALTER TABLE tarefas ADD COLUMN hora TEXT",

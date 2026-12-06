@@ -272,6 +272,7 @@ export async function telaProcesso(env, numero, usuarios, usuario, podeEditar, a
   const { results: hist } = await env.DB.prepare(
     "SELECT * FROM historicos WHERE processo = ? ORDER BY COALESCE(data, criado_em) DESC"
   ).bind(p.numero).all();
+  const { results: movs } = await env.DB.prepare("SELECT * FROM movimentos WHERE processo = ? ORDER BY data DESC LIMIT 400").bind(p.numero).all();
   // Apenas um lembrete do que está aberto nos processos vinculados (sem misturar as atividades).
   const { results: abertasVinc } = await env.DB.prepare(
     `SELECT REPLACE(REPLACE(REPLACE(COALESCE(processo,''),'-',''),'.',''),' ','') num, COUNT(*) n, MIN(prazo_interno) prox
@@ -368,8 +369,13 @@ export async function telaProcesso(env, numero, usuarios, usuario, podeEditar, a
   const historicoItens = [
     ...pubs.map((x) => {
       const ia = x.ia_json ? JSON.parse(x.ia_json) : null;
-      return { data: x.data_disponibilizacao, ic: "⬇", html: `<strong>${esc(x.tipo_comunicacao || "Publicação")} no DJEN</strong> · ${esc(x.processo_mascara || "")}<br>${ia ? esc(ia.resumo) : x.sigiloso ? "Processo sigiloso: teor no sistema do tribunal." : "Ainda não classificada."}<details><summary>Teor</summary><pre>${esc(x.texto)}</pre></details>` };
+      return { data: x.data_disponibilizacao, ic: '<span title="Publicação (diário / intimação)">📄</span>', html: `<strong>${esc(x.tipo_comunicacao || "Publicação")} no DJEN</strong> · ${esc(x.processo_mascara || "")}<br>${ia ? esc(ia.resumo) : x.sigiloso ? "Processo sigiloso: teor no sistema do tribunal." : "Ainda não classificada."}<details><summary>Teor</summary><pre>${esc(x.texto)}</pre></details>` };
     }),
+    ...movs.map((m) => ({
+      data: m.data.slice(0, 10),
+      ic: '<span title="Andamento automático do tribunal (DataJud/CNJ)">☁️</span>',
+      html: `<strong>${esc(m.nome)}</strong> <span class="meta">andamento automático${m.data.length > 10 ? " · " + esc(m.data.slice(11, 16)) : ""}${m.grau ? " · " + esc(m.grau) : ""}</span>${m.complemento ? "<br>" + esc(m.complemento) : ""}${m.orgao ? `<div class="meta">${esc(m.orgao)}</div>` : ""}`,
+    })),
     ...hist.map((h) => ({
       data: h.data || String(h.criado_em).slice(0, 10),
       ic: h.tipo === "atendimento" ? "☎" : h.tipo === "documento" ? "📎" : "✎",
@@ -427,7 +433,7 @@ export async function telaProcesso(env, numero, usuarios, usuario, podeEditar, a
     conteudo = `<div class="painel"><h2>Atividades do processo</h2><div class="sub">Prazos, tarefas, audiências e eventos do principal e dos incidentes</div>
       ${tarefas.map(linhaAtividade).join("") || '<p class="vazio">Nenhuma atividade. Use o botão + Adicionar.</p>'}</div>`;
   } else if (aba === "historico") {
-    conteudo = `<div class="painel"><h2>Histórico completo</h2><div class="sub">Publicações, movimentações da equipe, atendimentos, documentos e registros manuais</div>
+    conteudo = `<div class="painel"><h2>Histórico completo</h2><div class="sub">📄 publicações · ☁️ andamentos automáticos do tribunal (DataJud/CNJ, processos públicos, sem o teor) · ✎ registros da equipe${p.datajud_sync_em ? ` · andamentos atualizados em ${esc(formatarData(String(p.datajud_sync_em).slice(0, 10)))}` : ""}</div>
       ${renderHist(historicoItens) || '<p class="vazio">Sem histórico.</p>'}</div>`;
   } else if (aba === "dados" && podeOperar) {
     conteudo = await abaDados(env, p, cliente, usuarios, tags, oculto, etiquetasBanco, podeEditar);

@@ -68,6 +68,14 @@ export async function telaAdmin(env, msg = "") {
     </form></div>`;
   const pecas = await listarPecas(env.DB, true);
   const cfg = await lerConfig(env.DB);
+  const ultDj = await env.DB.prepare("SELECT * FROM execucoes WHERE origem = 'datajud' ORDER BY id DESC LIMIT 1").first().catch(() => null);
+  const totMov = await env.DB.prepare("SELECT COUNT(*) n, COUNT(DISTINCT processo) p FROM movimentos").first().catch(() => null);
+  const blocoDataJud = `<div class="painel" id="datajud"><h2>Andamentos automáticos (DataJud/CNJ)</h2>
+    <div class="sub">Todo dia útil, depois da captura do DJEN, o sistema consulta os andamentos de até 200 processos ativos na API Pública do DataJud (começando pelos consultados há mais tempo) e os coloca no histórico da pasta com o ícone ☁️. Processos sigilosos não aparecem no DataJud. ${totMov ? `Hoje: ${totMov.n} andamentos em ${totMov.p} processos.` : ""} ${ultDj ? `Última rodada: ${esc(String(ultDj.inicio).slice(0, 16))} UTC · ${esc(ultDj.resultado)}` : ""}</div>
+    <form class="linha" method="post" action="/admin/datajud">
+      <label style="flex:1">Nova chave pública do DataJud (só se o CNJ trocar; deixe vazio para manter)<input name="chave" placeholder="cole aqui a chave divulgada no datajud-wiki do CNJ"></label>
+      <button class="claro">Salvar</button><button class="ocre" name="rodar" value="1">Atualizar 40 processos agora</button>
+    </form></div>`;
   const blocoImpulso = `<div class="painel" id="impulso"><h2>Alerta de processo parado</h2>
     <div class="sub">Todo dia útil, após a captura do DJEN, o sistema procura processos ativos cujo último movimento cadastrado (publicação, histórico, tarefa ou importação) passou do limite, e cria uma tarefa de cobrar andamento no quadro Tarefas, em rodízio entre estagiários e advogados (sem os administradores), com prazo no próximo dia útil.</div>
     <form class="linha" method="post" action="/admin/impulso">
@@ -110,6 +118,7 @@ export async function telaAdmin(env, msg = "") {
         <button class="ocre">Importar</button></form></div>
     ${blocoPecas}
     ${blocoImpulso}
+    ${blocoDataJud}
     <div class="painel"><h2>Equipe</h2><div class="sub">Perfil, permissões e situação de cada colaborador</div>
       <table>${linhas}</table></div>
     <div class="grade">

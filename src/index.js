@@ -27,6 +27,7 @@ import { alterarTarefa, aplicarRotinaCalculo, baixarArquivo, comentar, itemTaref
 import { preencherPartesEClientes } from "./partes.js";
 import { telaIndicadores } from "./indicadores.js";
 import { gerarTarefasImpulso, salvarConfig } from "./impulso.js";
+import { sincronizarDataJud } from "./datajud.js";
 import { importarAstrea, lerPlanilha } from "./importar.js";
 import { pesquisar, telaJurisprudencia } from "./jurisprudencia.js";
 import { adicionarTratamento, concluirPublicacao, exportarPublicacoes, removerTratamento, telaListaPublicacoes, telaPublicacao } from "./publicacoes.js";
@@ -563,6 +564,17 @@ export default {
         await extrairJurimetriaPendentes(env, 40);
         return redirecionar("/indicadores?aba=jurimetria");
       }
+      if (url.pathname === "/admin/datajud") {
+        if (!ADMIN(usuario)) return paginaErro("Somente administradores.");
+        const novaChave = String(form.get("chave") || "").trim();
+        if (novaChave) await env.DB.prepare("INSERT INTO config (chave, valor) VALUES ('datajud_chave', ?) ON CONFLICT(chave) DO UPDATE SET valor = excluded.valor").bind(novaChave.slice(0, 200)).run();
+        let msg = novaChave ? "Chave pública do DataJud atualizada." : "";
+        if (form.get("rodar")) {
+          const d = await sincronizarDataJud(env, 40);
+          msg += ` Andamentos: ${d.consultados} processos consultados, ${d.atualizados} com andamentos, ${d.novos} andamentos novos, ${d.semDados} sem dados no DataJud, ${d.falhas} falhas.`;
+        }
+        return redirecionar(`/admin?msg=${encodeURIComponent(msg.trim())}#datajud`);
+      }
       if (url.pathname === "/admin/impulso") {
         if (!ADMIN(usuario)) return paginaErro("Somente administradores.");
         let msg = await salvarConfig(env.DB, form);
@@ -800,6 +812,12 @@ export default {
   async scheduled(_evento, env, ctx) {
     await garantirEsquema(env.DB);
     await rodarCaptura(env, "agendada", 150);
+    try {
+      const d = await sincronizarDataJud(env, 200);
+      await env.DB.prepare("INSERT INTO execucoes (origem, resultado) VALUES ('datajud', ?)").bind(`${d.consultados} consultados, ${d.atualizados} com andamentos, ${d.novos} andamentos novos, ${d.semDados} sem dados, ${d.falhas} falhas`).run();
+    } catch (e) {
+      await env.DB.prepare("INSERT INTO execucoes (origem, resultado) VALUES ('datajud', ?)").bind(`FALHA: ${String(e.message).slice(0, 200)}`).run();
+    }
     try {
       const r = await gerarTarefasImpulso(env, hojeSP());
       if (r.criadas) await env.DB.prepare("INSERT INTO execucoes (origem, resultado) VALUES ('impulso', ?)").bind(`${r.criadas} tarefas de processo parado criadas`).run();

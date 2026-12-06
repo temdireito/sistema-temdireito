@@ -26,6 +26,7 @@ const NUM = "replace(replace(replace(COALESCE(t.processo,''),'-',''),'.',''),' '
 export const SQL_ULTIMO = `MAX(
   COALESCE(p.ultima_mov, ''),
   COALESCE((SELECT MAX(x.data_disponibilizacao) FROM publicacoes x WHERE x.processo = p.numero), ''),
+  COALESCE((SELECT MAX(substr(m.data,1,10)) FROM movimentos m WHERE m.processo = p.numero), ''),
   COALESCE((SELECT MAX(COALESCE(h.data, substr(h.criado_em,1,10))) FROM historicos h WHERE h.processo = p.numero), ''),
   COALESCE((SELECT MAX(MAX(substr(t.criada_em,1,10), COALESCE(substr(t.concluida_em,1,10),''))) FROM tarefas t WHERE ${NUM} = p.numero), ''),
   substr(p.criado_em,1,10))`;
