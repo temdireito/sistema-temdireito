@@ -25,6 +25,7 @@ import { alterarTarefa, aplicarRotinaCalculo, baixarArquivo, comentar, itemTaref
 import { preencherPartesEClientes } from "./partes.js";
 import { telaIndicadores } from "./indicadores.js";
 import { importarAstrea, lerPlanilha } from "./importar.js";
+import { pesquisar, telaJurisprudencia } from "./jurisprudencia.js";
 import { rotuloPerfil, salvarPeca, salvarEtiquetaAdmin, salvarUsuario, sincronizarCloudflare, telaAdmin } from "./admin.js";
 
 const PODE_LER = (u) => u.le_publicacoes === 1 || u.papel === "admin";
@@ -497,6 +498,14 @@ export default {
       if (usuario.papel === "leitura") return paginaErro("Seu perfil é somente leitura.");
       const form = await request.formData().catch(() => new FormData());
       let m;
+      if (url.pathname === "/jurisprudencia") {
+        try {
+          const id = await pesquisar(env, usuario, form);
+          return redirecionar(`/jurisprudencia?id=${id}`);
+        } catch (e) {
+          return redirecionar(`/jurisprudencia?erro=${encodeURIComponent(e.message)}`);
+        }
+      }
       if (url.pathname === "/jurimetria/extrair") {
         if (!ADMIN(usuario)) return paginaErro("Somente administradores.");
         await extrairJurimetriaPendentes(env, 40);
@@ -669,6 +678,11 @@ export default {
       const r = await telaCliente(env, Number(mp[1]));
       if (!r) return paginaErro("Cliente não encontrado.", 404);
       return pagina({ titulo: r.titulo, subtitulo: "Ficha do cliente", usuario, ativo: "clientes", corpo: r.corpo, contadores: await contadores(env, usuario) });
+    }
+    if (url.pathname === "/jurisprudencia") {
+      const erro = url.searchParams.get("erro");
+      const corpo = (erro ? `<div class="alerta">${esc(erro.slice(0, 300))}</div>` : "") + await telaJurisprudencia(env, url, usuario);
+      return pagina({ titulo: "Jurisprudência", subtitulo: "Pesquisa e jurimetria nas bases públicas dos tribunais", usuario, ativo: "jurisprudencia", corpo, contadores: await contadores(env, usuario) });
     }
     if (url.pathname === "/indicadores") {
       const usuarios = await listaUsuarios(env.DB);

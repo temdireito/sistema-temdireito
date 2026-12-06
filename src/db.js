@@ -118,6 +118,17 @@ const ESQUEMA = [
     criado_por TEXT,
     criado_em TEXT NOT NULL DEFAULT (datetime('now'))
   )`,
+  `CREATE TABLE IF NOT EXISTS jurisprudencia_pesquisas (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    pergunta TEXT NOT NULL,
+    termos TEXT,
+    tribunal TEXT,
+    filtros TEXT,
+    total INTEGER,
+    resultado TEXT,
+    criado_por TEXT,
+    criado_em TEXT NOT NULL DEFAULT (datetime('now'))
+  )`,
   `CREATE TABLE IF NOT EXISTS tarefa_itens (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     tarefa_id INTEGER NOT NULL,

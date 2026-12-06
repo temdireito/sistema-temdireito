@@ -93,7 +93,7 @@ button.claro{background:var(--off);color:var(--azul)}
 `;
 
 const ICONES = {
-  inicio: "▦", publicacoes: "▤", processos: "▣", clientes: "◉", agenda: "▥", admin: "⚙", prazos: "◫", iniciais: "✎", audiencias: "◷", tarefas: "☑", indicadores: "▲", conta: "⚙",
+  inicio: "▦", publicacoes: "▤", processos: "▣", clientes: "◉", agenda: "▥", admin: "⚙", prazos: "◫", iniciais: "✎", audiencias: "◷", tarefas: "☑", indicadores: "▲", jurisprudencia: "⚖", conta: "⚙",
 };
 
 // Página compacta, sem menu, para abrir dentro da janela sobreposta.
@@ -134,6 +134,7 @@ export function pagina({ titulo, subtitulo = "", usuario, ativo, corpo, contador
   ${link("/", "Área de trabalho", "inicio")}
   ${link("/agenda", "Agenda", "agenda")}
   ${link("/indicadores", "Indicadores", "indicadores")}
+  ${link("/jurisprudencia", "Jurisprudência", "jurisprudencia")}
   ${link("/publicacoes", "Publicações", "publicacoes", contadores.publicacoes)}
   ${link("/processos", "Processos e casos", "processos")}
   ${link("/clientes", "Clientes", "clientes")}
