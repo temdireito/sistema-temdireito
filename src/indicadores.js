@@ -2,6 +2,7 @@
 // Gráficos em SVG gerados no servidor, com rótulos visíveis, legenda e tabela para conferência.
 import { esc } from "./ui.js";
 import { QUADROS, ROTULO_QUADRO, formatarData } from "./pop.js";
+import { telaJurimetria } from "./jurimetria.js";
 
 // Cores validadas (contraste entre si e para daltonismo); textos sempre na tinta do sistema.
 const C = { azul: "#1F7FB8", ocre: "#D98324", critico: "#D64545", atencao: "#E3A91B", grade: "#E3DED3", tinta: "#083343", cinza: "#788887" };
@@ -405,15 +406,17 @@ async function pessoais(env, url, usuario, usuarios, hoje, admin) {
 
 export async function telaIndicadores(env, url, usuario, usuarios, hoje) {
   const gestor = ["admin", "advogado"].includes(usuario.papel);
-  const aba = gestor && ["geral", "estrategica", "pessoais"].includes(url.searchParams.get("aba")) ? url.searchParams.get("aba") : gestor ? "geral" : "pessoais";
+  const aba = gestor && ["geral", "estrategica", "jurimetria", "pessoais"].includes(url.searchParams.get("aba")) ? url.searchParams.get("aba") : gestor ? "geral" : "pessoais";
   const ativos = usuarios.filter((u) => u.papel !== "leitura");
   const conteudo = aba === "geral" ? await visaoGeral(env, url, ativos, hoje)
     : aba === "estrategica" ? await estrategica(env, url, hoje)
+    : aba === "jurimetria" ? await telaJurimetria(env, url, usuario.papel === "admin")
     : await pessoais(env, url, usuario, ativos, hoje, gestor);
   const hora = new Date().toLocaleTimeString("pt-BR", { timeZone: "America/Sao_Paulo", hour: "2-digit", minute: "2-digit" });
   const abas = gestor ? `<div class="abas-ind">
       <a href="/indicadores?aba=geral" class="${aba === "geral" ? "ativo" : ""}">Visão geral</a>
       <a href="/indicadores?aba=estrategica" class="${aba === "estrategica" ? "ativo" : ""}">Gestão estratégica</a>
+      <a href="/indicadores?aba=jurimetria" class="${aba === "jurimetria" ? "ativo" : ""}">Jurimetria da carteira</a>
       <a href="/indicadores?aba=pessoais" class="${aba === "pessoais" ? "ativo" : ""}">Indicadores pessoais</a>
       <a href="${esc(url.pathname + url.search)}" style="margin-left:auto" title="Recalcular">↻ Atualizado às ${hora}</a></div>` : "";
   return `<style>${CSS}</style>${abas}${conteudo}`;

@@ -1,7 +1,7 @@
 import { garantirEsquema, registrarEvento } from "./db.js";
 import { usuarioLogado } from "./auth.js";
 import { capturarDjen } from "./djen.js";
-import { classificar, classificarPendentes } from "./ia.js";
+import { classificar, classificarPendentes, extrairJurimetriaPendentes } from "./ia.js";
 import {
   listarPecas,
   QUADROS,
@@ -495,6 +495,11 @@ export default {
       if (usuario.papel === "leitura") return paginaErro("Seu perfil é somente leitura.");
       const form = await request.formData().catch(() => new FormData());
       let m;
+      if (url.pathname === "/jurimetria/extrair") {
+        if (!ADMIN(usuario)) return paginaErro("Somente administradores.");
+        await extrairJurimetriaPendentes(env, 40);
+        return redirecionar("/indicadores?aba=jurimetria");
+      }
       if (url.pathname === "/admin/peca") {
         if (!ADMIN(usuario)) return paginaErro("Somente administradores.");
         return redirecionar(`/admin?msg=${encodeURIComponent(await salvarPeca(env, form, usuario))}#pecas`);
@@ -543,8 +548,11 @@ export default {
       const volta = String(form.get("volta") || "");
       const editor = EDITOR(usuario);
       if ((m = url.pathname.match(/^\/processos\/(\d+)\/(editar|etiquetas|cliente|responsavel|criar-cliente|vincular-principal|adicionar-incidente|desvincular|encerrar|reabrir|atividade|historico)$/))) {
-        if (!editor) return paginaErro("Sem permissão.");
         const [, num, acao] = m;
+        // Estagiários e demais perfis (exceto somente leitura) também operam a pasta nestes pontos.
+        const operar = ["etiquetas", "encerrar", "reabrir", "vincular-principal", "adicionar-incidente", "desvincular", "historico", "atividade"].includes(acao);
+        if (!editor && !operar) return paginaErro("Sem permissão.");
+        if (acao === "atividade" && form.get("tipo") === "prazo" && !editor) return paginaErro("Somente quem lê publicações ou os advogados abrem prazos.");
         if (acao === "editar") await editarProcesso(env, num, form);
         if (acao === "etiquetas") await salvarEtiquetas(env, num, form);
         if (acao === "cliente") {

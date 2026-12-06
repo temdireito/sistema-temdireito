@@ -177,7 +177,7 @@ function str(form, nome) {
 
 const TIPOS_ATIVIDADE = {
   prazo: { rotulo: "Prazo", quadro: "prazos", coluna: "A fazer" },
-  tarefa: { rotulo: "Tarefa", quadro: "prazos", coluna: "A fazer" },
+  tarefa: { rotulo: "Tarefa", quadro: "tarefas", coluna: "A fazer" },
   audiencia: { rotulo: "Audiência", quadro: "audiencias", coluna: "Agendada" },
   evento: { rotulo: "Evento", quadro: "eventos", coluna: "Agendado" },
 };
@@ -244,6 +244,8 @@ function formHistorico(p, tipo, oculto) {
 }
 
 export async function telaProcesso(env, numero, usuarios, usuario, podeEditar, aba = "resumo", novo = "") {
+  // Todos, exceto somente leitura: etiquetas, encerrar, vincular incidentes, histórico/comentários e atividades.
+  const podeOperar = usuario.papel !== "leitura";
   const p = await env.DB.prepare("SELECT * FROM processos WHERE numero = ?").bind(numero).first();
   if (!p) return null;
   const nomes = Object.fromEntries(usuarios.map((u) => [u.email, u.nome]));
@@ -291,11 +293,11 @@ export async function telaProcesso(env, numero, usuarios, usuario, podeEditar, a
   const criador = p.criado_por ? nomes[p.criado_por] || p.criado_por : "captura automática (DJEN)";
 
   // ---- cabeçalho ----
-  const menuMais = podeEditar
+  const menuMais = podeOperar
     ? `<details class="mais"><summary>+ Adicionar</summary><div class="menu">
         <a href="?aba=${aba}&novo=tarefa#novo-tarefa">Tarefa</a>
         <a href="?aba=${aba}&novo=evento#novo-evento">Evento</a>
-        <a href="?aba=${aba}&novo=prazo#novo-prazo">Prazo</a>
+        ${podeEditar ? `<a href="?aba=${aba}&novo=prazo#novo-prazo">Prazo</a>` : ""}
         <a href="?aba=${aba}&novo=audiencia#novo-audiencia">Audiência</a>
         <a href="?aba=${aba}&novo=manual#novo-manual">Histórico manual</a>
         <hr>
@@ -304,7 +306,7 @@ export async function telaProcesso(env, numero, usuarios, usuario, podeEditar, a
         <hr>
         <a href="?aba=resumo#incidentes">Recurso ou desdobramento</a>
         <a href="#etiquetas-pasta" onclick="var d=document.getElementById('etiquetas-pasta');if(d)d.open=true">Etiquetas</a>
-        <a href="?aba=dados">Editar dados</a>
+        <a href="?aba=dados">${podeEditar ? "Editar dados" : "Encerrar ou reabrir"}</a>
       </div></details>`
     : "";
 
@@ -327,7 +329,7 @@ export async function telaProcesso(env, numero, usuarios, usuario, podeEditar, a
         : esc(nomes[p.responsavel] || "não definido")}</div>
       <div><b>Criado por</b> ${esc(criador)}</div>
       <div style="margin-top:6px"><b>Etiquetas</b> ${tagsHtml(tags, cores) || '<span class="meta">nenhuma</span>'}
-        ${podeEditar ? `<details class="inline-edit" id="etiquetas-pasta"><summary>🏷 ${tags.length ? "editar" : "adicionar"}</summary>
+        ${podeOperar ? `<details class="inline-edit" id="etiquetas-pasta"><summary>🏷 ${tags.length ? "editar" : "adicionar"}</summary>
           <form method="post" action="/processos/${esc(p.numero)}/etiquetas">${oculto}
             <div style="display:flex;flex-wrap:wrap;gap:8px;max-width:640px">${etiquetasBanco.map(({ nome: e }) => `<label style="display:flex;gap:4px;align-items:center;flex-direction:row"><input type="checkbox" name="e" value="${esc(e)}" ${tags.includes(e) ? "checked" : ""}>${tagsHtml([e], cores)}</label>`).join("")}</div>
             <input name="novas" placeholder="Nova etiqueta (separe várias por vírgula)">
@@ -344,10 +346,10 @@ export async function telaProcesso(env, numero, usuarios, usuario, podeEditar, a
       <a href="?aba=resumo" class="${aba === "resumo" ? "ativo" : ""}">Resumo</a>
       <a href="?aba=atividades" class="${aba === "atividades" ? "ativo" : ""}">Atividades<span class="cont">${abertas.length}</span></a>
       <a href="?aba=historico" class="${aba === "historico" ? "ativo" : ""}">Histórico</a>
-      ${podeEditar ? `<a href="?aba=dados" class="${aba === "dados" ? "ativo" : ""}">Dados e encerramento</a>` : ""}
+      ${podeOperar ? `<a href="?aba=dados" class="${aba === "dados" ? "ativo" : ""}">Dados e encerramento</a>` : ""}
     </div>
-    ${novo && TIPOS_ATIVIDADE[novo] && podeEditar ? formAtividade(p, novo, usuarios, usuario.email, oculto) : ""}
-    ${novo && ["manual", "atendimento", "documento"].includes(novo) && podeEditar ? formHistorico(p, novo, oculto) : ""}`;
+    ${novo && TIPOS_ATIVIDADE[novo] && podeOperar && (novo !== "prazo" || podeEditar) ? formAtividade(p, novo, usuarios, usuario.email, oculto) : ""}
+    ${novo && ["manual", "atendimento", "documento"].includes(novo) && podeOperar ? formHistorico(p, novo, oculto) : ""}`;
 
   // ---- blocos reutilizáveis ----
   const linhaAtividade = (t) => {
@@ -396,14 +398,14 @@ export async function telaProcesso(env, numero, usuarios, usuario, podeEditar, a
         ${ehEste ? '<span class="tag" style="background:var(--azul);color:#fff">você está aqui</span>' : ""}
         ${ehRaiz ? '<span class="tag ocre">principal</span>' : `<span class="tag">${f.vinculo_origem === "automatico" ? "vínculo automático" : "incidente"}</span>`}
         ${f.status === "encerrado" ? '<span class="tag vermelha">encerrado</span>' : ""}
-        ${podeEditar && !ehRaiz ? `<form method="post" action="/processos/${esc(f.numero)}/desvincular" style="display:inline;margin-left:6px">${oculto}<button class="claro" style="padding:3px 8px;font-size:12px">Desvincular</button></form>` : ""}
+        ${podeOperar && !ehRaiz ? `<form method="post" action="/processos/${esc(f.numero)}/desvincular" style="display:inline;margin-left:6px">${oculto}<button class="claro" style="padding:3px 8px;font-size:12px">Desvincular</button></form>` : ""}
         <div class="quando">${esc(f.numero_mascara || mascara(f.numero))} · ${esc(f.orgao || "")}
           ${!ehEste && v ? ` · <a href="/processos/${esc(f.numero)}?aba=atividades">${v.n} ${v.n === 1 ? "atividade aberta" : "atividades abertas"}${v.prox ? ", próxima em " + esc(formatarData(v.prox)) : ""}</a>` : ""}</div></div>`;
     })
     .join("");
   const blocoIncidentes = `<div class="painel" id="incidentes"><h2>Recursos e desdobramentos</h2><div class="sub">Processo principal e incidentes. Atividades e histórico de cada um ficam na própria pasta</div>
     ${listaFamilia}
-    ${podeEditar ? `${!p.principal ? `<form class="linha" method="post" action="/processos/${esc(raiz)}/adicionar-incidente">${oculto}
+    ${podeOperar ? `${!p.principal ? `<form class="linha" method="post" action="/processos/${esc(raiz)}/adicionar-incidente">${oculto}
         <label style="flex:1">Adicionar incidente a este processo<input name="incidente" placeholder="número do incidente"></label><button class="ocre">Adicionar incidente</button></form>` : ""}
       <form class="linha" method="post" action="/processos/${esc(p.numero)}/vincular-principal">${oculto}
         <label style="flex:1">${p.principal ? "Trocar o processo principal" : "Este processo é incidente de outro? Informe o principal"}<input name="principal" placeholder="número do processo principal"></label><button class="claro">Vincular ao principal</button></form>
@@ -423,8 +425,8 @@ export async function telaProcesso(env, numero, usuarios, usuario, podeEditar, a
   } else if (aba === "historico") {
     conteudo = `<div class="painel"><h2>Histórico completo</h2><div class="sub">Publicações, movimentações da equipe, atendimentos, documentos e registros manuais</div>
       ${renderHist(historicoItens) || '<p class="vazio">Sem histórico.</p>'}</div>`;
-  } else if (aba === "dados" && podeEditar) {
-    conteudo = await abaDados(env, p, cliente, usuarios, tags, oculto, etiquetasBanco);
+  } else if (aba === "dados" && podeOperar) {
+    conteudo = await abaDados(env, p, cliente, usuarios, tags, oculto, etiquetasBanco, podeEditar);
   } else {
     conteudo = `<div class="grade">
       <div>
@@ -457,10 +459,10 @@ export async function telaProcesso(env, numero, usuarios, usuario, podeEditar, a
   return { titulo: p.titulo || p.numero_mascara || mascara(p.numero), corpo: cabecalho + conteudo };
 }
 
-async function abaDados(env, p, cliente, usuarios, tags, oculto, etiquetasBanco) {
+async function abaDados(env, p, cliente, usuarios, tags, oculto, etiquetasBanco, podeEditar = true) {
   const { results: clientes } = await env.DB.prepare("SELECT id, nome FROM clientes ORDER BY nome").all();
   return `<div class="grade"><div>
-    <div class="painel"><h2>Dados do processo</h2><div class="sub">Informações da pasta</div>
+    ${podeEditar ? `<div class="painel"><h2>Dados do processo</h2><div class="sub">Informações da pasta</div>
       ${opcoesClientesDatalist(clientes)}
       <form class="linha" method="post" action="/processos/${esc(p.numero)}/editar">${oculto}
         <label style="flex:1 1 100%">Título (cliente x parte contrária)<input name="titulo" value="${esc(p.titulo || "")}"></label>
@@ -476,7 +478,7 @@ async function abaDados(env, p, cliente, usuarios, tags, oculto, etiquetasBanco)
         <label style="flex:1 1 100%">Link no tribunal<input name="link_tribunal" type="url" value="${esc(p.link_tribunal || "")}" placeholder="https://eproc..."></label>
         <label style="flex:1 1 100%">Observações<input name="observacoes" value="${esc(p.observacoes || "")}"></label>
         <button>Salvar dados</button>
-      </form></div>
+      </form></div>` : ""}
     <div class="painel"><h2>Etiquetas</h2><div class="sub">A IA adiciona as que identifica; aqui você corrige ou cria novas</div>
       <form class="linha" method="post" action="/processos/${esc(p.numero)}/etiquetas">${oculto}
         ${etiquetasBanco.map(({ nome: e }) => `<label style="flex-direction:row;align-items:center;gap:4px;color:var(--azul)"><input type="checkbox" name="e" value="${esc(e)}" ${tags.includes(e) ? "checked" : ""}>${esc(e)}</label>`).join("")}
