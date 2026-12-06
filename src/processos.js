@@ -238,18 +238,26 @@ export async function telaProcesso(env, numero, usuarios, usuario, podeEditar, a
   ).bind(raiz, raiz, raiz).all();
   const numeros = familia.map((f) => f.numero);
   const marcas = numeros.map(() => "?").join(",");
+  // Cada processo tem atividades e histórico próprios; o vínculo só indica a "mãe" e os "filhotes".
   const { results: pubs } = await env.DB.prepare(
-    `SELECT * FROM publicacoes WHERE processo IN (${marcas}) ORDER BY data_disponibilizacao DESC LIMIT 200`
-  ).bind(...numeros).all();
+    "SELECT * FROM publicacoes WHERE processo = ? ORDER BY data_disponibilizacao DESC LIMIT 200"
+  ).bind(p.numero).all();
   // Colaboradores veem somente as atividades atribuídas a eles.
   const soMinhas = usuario.papel !== "admin";
   const { results: tarefas } = await env.DB.prepare(
-    `SELECT * FROM tarefas WHERE REPLACE(REPLACE(REPLACE(COALESCE(processo,''),'-',''),'.',''),' ','') IN (${marcas})
+    `SELECT * FROM tarefas WHERE REPLACE(REPLACE(REPLACE(COALESCE(processo,''),'-',''),'.',''),' ','') = ?
      ${soMinhas ? "AND responsavel = ?" : ""} ORDER BY prazo_interno IS NULL, prazo_interno`
-  ).bind(...numeros, ...(soMinhas ? [usuario.email] : [])).all();
+  ).bind(p.numero, ...(soMinhas ? [usuario.email] : [])).all();
   const { results: hist } = await env.DB.prepare(
-    `SELECT * FROM historicos WHERE processo IN (${marcas}) ORDER BY COALESCE(data, criado_em) DESC`
-  ).bind(...numeros).all();
+    "SELECT * FROM historicos WHERE processo = ? ORDER BY COALESCE(data, criado_em) DESC"
+  ).bind(p.numero).all();
+  // Apenas um lembrete do que está aberto nos processos vinculados (sem misturar as atividades).
+  const { results: abertasVinc } = await env.DB.prepare(
+    `SELECT REPLACE(REPLACE(REPLACE(COALESCE(processo,''),'-',''),'.',''),' ','') num, COUNT(*) n, MIN(prazo_interno) prox
+     FROM tarefas WHERE REPLACE(REPLACE(REPLACE(COALESCE(processo,''),'-',''),'.',''),' ','') IN (${marcas})
+       AND coluna NOT IN ('Protocolado','Distribuída','Realizada','Realizado','Concluída') ${soMinhas ? "AND responsavel = ?" : ""} GROUP BY 1`
+  ).bind(...numeros, ...(soMinhas ? [usuario.email] : [])).all();
+  const vinc = Object.fromEntries(abertasVinc.map((r) => [r.num, r]));
   const idsTarefas = tarefas.map((t) => t.id);
   const { results: evs } = idsTarefas.length
     ? await env.DB.prepare(`SELECT e.*, t.peca, t.titulo FROM eventos e JOIN tarefas t ON t.id = e.tarefa_id WHERE e.tarefa_id IN (${idsTarefas.map(() => "?").join(",")}) ORDER BY e.id DESC`).bind(...idsTarefas).all()
@@ -358,14 +366,18 @@ export async function telaProcesso(env, numero, usuarios, usuario, podeEditar, a
   const listaFamilia = familia
     .map((f) => {
       const ehRaiz = f.numero === raiz;
-      return `<div class="item"><a href="/processos/${esc(f.numero)}"><strong>${esc(f.classe || "Processo")}</strong></a>
+      const ehEste = f.numero === p.numero;
+      const v = vinc[f.numero];
+      return `<div class="item" ${ehEste ? 'style="background:var(--fundo);border-radius:6px;padding:6px 8px"' : ""}><a href="/processos/${esc(f.numero)}"><strong>${esc(f.classe || "Processo")}</strong></a>
+        ${ehEste ? '<span class="tag" style="background:var(--azul);color:#fff">você está aqui</span>' : ""}
         ${ehRaiz ? '<span class="tag ocre">principal</span>' : `<span class="tag">${f.vinculo_origem === "automatico" ? "vínculo automático" : "incidente"}</span>`}
         ${f.status === "encerrado" ? '<span class="tag vermelha">encerrado</span>' : ""}
         ${podeEditar && !ehRaiz ? `<form method="post" action="/processos/${esc(f.numero)}/desvincular" style="display:inline;margin-left:6px">${oculto}<button class="claro" style="padding:3px 8px;font-size:12px">Desvincular</button></form>` : ""}
-        <div class="quando">${esc(f.numero_mascara || mascara(f.numero))} · ${esc(f.orgao || "")}</div></div>`;
+        <div class="quando">${esc(f.numero_mascara || mascara(f.numero))} · ${esc(f.orgao || "")}
+          ${!ehEste && v ? ` · <a href="/processos/${esc(f.numero)}?aba=atividades">${v.n} ${v.n === 1 ? "atividade aberta" : "atividades abertas"}${v.prox ? ", próxima em " + esc(formatarData(v.prox)) : ""}</a>` : ""}</div></div>`;
     })
     .join("");
-  const blocoIncidentes = `<div class="painel" id="incidentes"><h2>Recursos e desdobramentos</h2><div class="sub">Processo principal e incidentes: agravos, apelação, cumprimentos, execuções</div>
+  const blocoIncidentes = `<div class="painel" id="incidentes"><h2>Recursos e desdobramentos</h2><div class="sub">Processo principal e incidentes. Atividades e histórico de cada um ficam na própria pasta</div>
     ${listaFamilia}
     ${podeEditar ? `${!p.principal ? `<form class="linha" method="post" action="/processos/${esc(raiz)}/adicionar-incidente">${oculto}
         <label style="flex:1">Adicionar incidente a este processo<input name="incidente" placeholder="número do incidente"></label><button class="ocre">Adicionar incidente</button></form>` : ""}
