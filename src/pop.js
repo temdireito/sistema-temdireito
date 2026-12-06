@@ -92,6 +92,33 @@ export function proximoDiaUtil(dataIso, feriados) {
   return iso(d);
 }
 
+export function diaUtilAnterior(dataIso, feriados) {
+  const d = new Date(dataIso + "T12:00:00Z");
+  do {
+    d.setUTCDate(d.getUTCDate() - 1);
+  } while (!ehDiaUtil(d, feriados));
+  return iso(d);
+}
+
+// Regra do escritório: todo prazo é protocolado até o dia útil anterior ao prazo legal.
+export function dataProtocolo(prazoLegal, feriados) {
+  return prazoLegal ? diaUtilAnterior(prazoLegal, feriados) : null;
+}
+
+// Prazo interno final: o menor entre o interno informado (ou do POP) e o dia útil anterior ao legal.
+export function ajustarPrazoInterno(prazoInterno, prazoLegal, feriados) {
+  const limite = dataProtocolo(prazoLegal, feriados);
+  if (!limite) return prazoInterno || null;
+  return !prazoInterno || prazoInterno > limite ? limite : prazoInterno;
+}
+
+// Workflow do prazo: segue as colunas na ordem, sem pular etapas para frente.
+export function podeIrPara(quadroChave, origem, destino) {
+  if (quadroChave !== "prazos") return true;
+  const cols = QUADROS.prazos.colunas;
+  return cols.indexOf(destino) <= cols.indexOf(origem) + 1;
+}
+
 export function somarDiasUteis(dataIso, n, feriados) {
   const d = new Date(dataIso + "T12:00:00Z");
   let contados = 0;

@@ -11,6 +11,8 @@ import {
   formatarData,
   regraDaPeca,
   somarDiasUteis,
+  ajustarPrazoInterno,
+  podeIrPara,
 } from "./pop.js";
 import { esc, pagina, paginaErro, paginaModal, redirecionar } from "./ui.js";
 import {
@@ -198,8 +200,8 @@ async function telaPublicacoes(env, usuario, url) {
           ? `<form class="linha" method="post" action="/publicacoes/${esc(p.id)}/confirmar">
               <label>Peça / providência<select name="peca">${opcoesPeca}</select></label>
               <label>Responsável<select name="responsavel">${opcoesUsuarios(usuarios, responsavelPadrao)}</select></label>
-              <label>Prazo interno (sugerido)<input type="date" name="prazo_interno" value="${esc(prazoPadrao)}"></label>
-              <label>Prazo legal (se souber)<input type="date" name="prazo_legal"></label>
+              <label>Prazo legal (fatal)<input type="date" name="prazo_legal"></label>
+              <label>Protocolar até (sugerido)<input type="date" name="prazo_interno" value="${esc(prazoPadrao)}" title="Com prazo legal, o sistema ajusta para o dia útil anterior"></label>
               <button class="ocre">Confirmar e criar tarefa</button>
             </form>
             <form class="linha" method="post" action="/publicacoes/${esc(p.id)}/sem-providencia">
@@ -257,9 +259,9 @@ async function confirmarPublicacao(env, usuario, id, form) {
   if (!prazoInterno && regra?.dias && pub.data_publicacao) {
     prazoInterno = somarDiasUteis(pub.data_publicacao, regra.dias, await carregarFeriados(env.DB));
   }
-  if (!prazoInterno) return paginaErro("Informe o prazo interno: esta providência não tem prazo automático no POP.", 400);
-  // POP: o prazo interno nunca pode ser posterior ao prazo legal.
-  if (prazoLegal && prazoInterno > prazoLegal) prazoInterno = prazoLegal;
+  // Protocolo sempre até o dia útil anterior ao prazo legal.
+  prazoInterno = ajustarPrazoInterno(prazoInterno, prazoLegal, await carregarFeriados(env.DB));
+  if (!prazoInterno) return paginaErro("Informe o prazo legal ou a data de protocolo: esta providência não tem prazo automático no POP.", 400);
 
   const titulo = `${peca} · ${pub.processo_mascara || pub.processo || ""}`;
   const res = await env.DB.prepare(
@@ -358,7 +360,7 @@ async function telaKanban(env, usuario, url) {
             <a href="/tarefas/${t.id}" style="text-decoration:none"><strong>${esc(t.peca || t.titulo)}</strong></a><br>
             ${esc(t.processo || "")}
             <div class="meta">${esc(nomes[t.responsavel] || t.responsavel || "sem responsável")}
-              ${t.prazo_interno ? ` · prazo interno ${esc(formatarData(t.prazo_interno))}` : ""}
+              ${t.prazo_interno ? ` · ${chave === "prazos" ? "protocolar até" : "prazo interno"} ${esc(formatarData(t.prazo_interno))}` : ""}
               ${t.prazo_legal ? ` · legal ${esc(formatarData(t.prazo_legal))}` : ""}</div>
             ${t.exige_validacao ? (t.aprovada_por ? '<span class="tag ocre">aprovada pelo Dr. Diego</span>' : '<span class="tag">valida Dr. Diego</span>') : ""}
             ${t.observacoes ? `<div class="meta">${esc(t.observacoes)}</div>` : ""}
@@ -409,6 +411,7 @@ async function moverTarefa(env, usuario, id, form) {
   const quadro = QUADROS[t.quadro];
   const destino = String(form.get("coluna") || "");
   if (!quadro.colunas.includes(destino)) return redirecionar(volta);
+  if (!podeIrPara(t.quadro, t.coluna, destino)) return paginaErro("O prazo segue as colunas na ordem: A fazer, Em andamento, Revisão e Protocolado.", 400);
   const ultima = quadro.colunas[quadro.colunas.length - 1];
   if (t.quadro === "prazos" && destino === ultima && t.exige_validacao && !t.aprovada_por) {
     return paginaErro("Esta peça exige aprovação do Dr. Diego antes do protocolo.", 400);
@@ -441,12 +444,14 @@ async function criarTarefa(env, usuario, form) {
   // Estagiário só cria para si; admin e advogado atribuem a qualquer um.
   const responsavel = ["admin", "advogado"].includes(usuario.papel) ? String(form.get("responsavel") || usuario.email) : usuario.email;
   const validacao = chave === "prazos" && form.get("exige_validacao") ? 1 : 0;
+  const legal = data("prazo_legal");
+  const interno = chave === "prazos" ? ajustarPrazoInterno(data("prazo_interno"), legal, await carregarFeriados(env.DB)) : data("prazo_interno");
   const res = await env.DB.prepare(
     `INSERT INTO tarefas (quadro, coluna, titulo, peca, processo, responsavel, prazo_interno, hora, prazo_legal, exige_validacao, observacoes, criada_por)
      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
   )
     .bind(chave, QUADROS[chave].colunas[0], titulo, titulo, String(form.get("processo") || "").trim() || null, responsavel,
-      data("prazo_interno"), hora, data("prazo_legal"), validacao, String(form.get("observacoes") || "").trim() || null, usuario.email)
+      interno, hora, legal, validacao, String(form.get("observacoes") || "").trim() || null, usuario.email)
     .run();
   await registrarEvento(env.DB, res.meta.last_row_id, usuario.email, "criada", null, QUADROS[chave].colunas[0]);
   return redirecionar(destino);

@@ -1,6 +1,6 @@
 // Página da tarefa/prazo: detalhes, comentários com anexo, publicação relacionada e histórico.
 import { esc } from "./ui.js";
-import { QUADROS, ROTULO_QUADRO, formatarData } from "./pop.js";
+import { QUADROS, ROTULO_QUADRO, ajustarPrazoInterno, carregarFeriados, dataProtocolo, formatarData, podeIrPara } from "./pop.js";
 import { listarEtiquetas, normalizarEtiqueta, tagsHtml } from "./processos.js";
 import { registrarEvento } from "./db.js";
 
@@ -101,6 +101,7 @@ export async function telaTarefa(env, usuario, id, aba, nomes, modal = false, ho
   const hid = (a = aba) => `<input type="hidden" name="volta" value="${base}?aba=${a}${m}">`;
   const acao = (nome, extra = "") => `<form method="post" action="${base}/alterar" style="display:inline">${hid()}<input type="hidden" name="acao" value="${nome}">${extra}`;
   const etqs = JSON.parse(t.etiquetas || "[]");
+  const limiteProt = t.quadro === "prazos" && t.prazo_legal ? dataProtocolo(t.prazo_legal, await carregarFeriados(env.DB)) : null;
   const etqsProc = proc ? JSON.parse(proc.etiquetas || "[]") : [];
 
   // Cabeçalho no padrão do Astrea: ícones, conclusão, dados clicáveis.
@@ -116,13 +117,15 @@ export async function telaTarefa(env, usuario, id, aba, nomes, modal = false, ho
     </div></details>
   </div>`;
 
-  const conclui = editar && !(bloqueada && !final)
+  const podeConcluir = final || (!bloqueada && podeIrPara(t.quadro, t.coluna, quadro.colunas.at(-1)));
+  const motivoNao = bloqueada ? "Aguardando aprovação do Dr. Diego" : "O prazo precisa passar por Em andamento e Revisão antes do protocolo";
+  const conclui = editar && podeConcluir
     ? `${acao(final ? "reabrir" : "concluir")}<button class="check ${final ? "feito" : ""}" title="${final ? "Reabrir" : "Concluir"}">${final ? "✓" : ""}</button></form>`
-    : `<span class="check ${final ? "feito" : ""}" title="${bloqueada ? "Aguardando aprovação do Dr. Diego" : ""}">${final ? "✓" : ""}</span>`;
+    : `<span class="check ${final ? "feito" : ""}" style="opacity:.45;cursor:not-allowed" title="${esc(motivoNao)}">${final ? "✓" : ""}</span>`;
 
   const selColuna = editar
     ? `${acao("coluna")}<select name="coluna" onchange="this.form.submit()">${quadro.colunas
-        .map((c) => `<option ${c === t.coluna ? "selected" : ""} ${c === quadro.colunas.at(-1) && bloqueada ? "disabled" : ""}>${esc(c)}</option>`).join("")}</select></form>`
+        .map((c) => `<option ${c === t.coluna ? "selected" : ""} ${(c === quadro.colunas.at(-1) && bloqueada) || !podeIrPara(t.quadro, t.coluna, c) ? "disabled" : ""}>${esc(c)}</option>`).join("")}</select></form>`
     : esc(t.coluna);
   const selQuadro = editar
     ? `${acao("quadro")}<select name="quadro" onchange="this.form.submit()">${Object.entries(QUADROS)
@@ -141,7 +144,8 @@ export async function telaTarefa(env, usuario, id, aba, nomes, modal = false, ho
     <div class="titulo-t">${conclui}<span class="${final ? "riscado" : ""}">${esc(t.peca || t.titulo)}</span>
       ${tagsHtml(etqs, cores)}</div>
     <dl class="cab">
-      <dt>Data</dt><dd class="${atrasada ? "verm" : ""}">${esc(dataLonga(t.prazo_interno))}${t.hora ? " às " + esc(t.hora) : ""}${atrasada ? " · atrasada" : ""}</dd>
+      <dt>${t.quadro === "prazos" ? "Protocolar até" : "Data"}</dt><dd class="${atrasada ? "verm" : ""}">${esc(dataLonga(t.prazo_interno))}${t.hora ? " às " + esc(t.hora) : ""}${atrasada ? " · atrasada" : ""}</dd>
+      ${t.quadro === "prazos" ? `<dt>Prazo legal</dt><dd>${t.prazo_legal ? `${esc(dataLonga(t.prazo_legal))} <span class="meta">· protocolo no dia útil anterior</span>${limiteProt && t.prazo_interno > limiteProt ? ` <span class="tag vermelha">data de protocolo após ${esc(formatarData(limiteProt))}</span>` : ""}` : '<span class="meta">não informado</span>'}</dd>` : ""}
       ${numero ? `<dt>Processo</dt><dd><a href="/processos/${esc(numero)}" target="_top">${partes}</a></dd>
       <dt>Número do processo</dt><dd><a href="#" class="copiar" data-numero="${esc(t.processo)}" title="Clique para copiar">${esc(t.processo)}</a> <span class="copiado"></span></dd>` : ""}
       <dt>Quadro Kanban</dt><dd class="inline">${selQuadro} <span class="meta">Coluna:</span> ${selColuna}</dd>
@@ -223,9 +227,10 @@ export async function telaTarefa(env, usuario, id, aba, nomes, modal = false, ho
     conteudo = `<div class="painel"><h2>Editar</h2>
       <form class="linha" method="post" action="${base}/alterar">${hid("atividades")}<input type="hidden" name="acao" value="editar">
         <label style="flex:1 1 100%">Título<input name="titulo" required value="${esc(t.peca || t.titulo)}"></label>
-        <label>Data<input type="date" name="prazo_interno" value="${esc(t.prazo_interno || "")}"></label>
+        ${t.quadro === "prazos" ? `<label>Prazo legal (fatal)<input type="date" name="prazo_legal" value="${esc(t.prazo_legal || "")}"></label>` : ""}
+        <label>${t.quadro === "prazos" ? "Protocolar até" : "Data"}<input type="date" name="prazo_interno" value="${esc(t.prazo_interno || "")}"></label>
         <label>Hora<input type="time" name="hora" value="${esc(t.hora || "")}"></label>
-        <label>Prazo legal<input type="date" name="prazo_legal" value="${esc(t.prazo_legal || "")}"></label>
+        ${t.quadro === "prazos" ? '<p class="meta" style="flex:1 1 100%;margin:0">Com prazo legal, o protocolo é ajustado para o dia útil anterior, se a data informada for posterior.</p>' : `<label>Prazo legal<input type="date" name="prazo_legal" value="${esc(t.prazo_legal || "")}"></label>`}
         <label style="flex:1">Processo<input name="processo" value="${esc(t.processo || "")}"></label>
         <label style="flex:1 1 100%">Observações<input name="observacoes" value="${esc(t.observacoes || "")}"></label>
         ${t.quadro === "prazos" && usuario.valida_pecas ? `<label style="flex-direction:row;align-items:center;gap:4px"><input type="checkbox" name="exige_validacao" value="1" ${t.exige_validacao ? "checked" : ""}>Exige validação do Dr. Diego</label>` : ""}
@@ -279,8 +284,10 @@ export async function alterarTarefa(env, usuario, id, form) {
   const bloqueada = t.quadro === "prazos" && t.exige_validacao && !t.aprovada_por;
   const ev = (a, de, para) => registrarEvento(env.DB, id, usuario.email, a, de, para);
 
+  const ordem = "O prazo segue as colunas na ordem: A fazer, Em andamento, Revisão e Protocolado.";
   if (acao === "concluir") {
     if (bloqueada) return "Esta peça exige aprovação do Dr. Diego antes de concluir.";
+    if (!podeIrPara(t.quadro, t.coluna, ultima)) return ordem;
     await env.DB.prepare("UPDATE tarefas SET coluna = ?, concluida_em = datetime('now') WHERE id = ?").bind(ultima, id).run();
     await ev("concluiu", t.coluna, ultima);
   } else if (acao === "reabrir") {
@@ -291,6 +298,7 @@ export async function alterarTarefa(env, usuario, id, form) {
     const destino = String(form.get("coluna") || "");
     if (!quadro.colunas.includes(destino) || destino === t.coluna) return null;
     if (destino === ultima && bloqueada) return "Esta peça exige aprovação do Dr. Diego antes de concluir.";
+    if (!podeIrPara(t.quadro, t.coluna, destino)) return ordem;
     await env.DB.prepare("UPDATE tarefas SET coluna = ?, concluida_em = ? WHERE id = ?").bind(destino, destino === ultima ? new Date().toISOString() : null, id).run();
     await ev("moveu", t.coluna, destino);
   } else if (acao === "quadro") {
@@ -315,8 +323,9 @@ export async function alterarTarefa(env, usuario, id, form) {
   } else if (acao === "editar") {
     const titulo = String(form.get("titulo") || "").trim();
     if (!titulo) return "Informe o título.";
-    const data = /^\d{4}-\d{2}-\d{2}$/.test(form.get("prazo_interno") || "") ? form.get("prazo_interno") : null;
     const legal = /^\d{4}-\d{2}-\d{2}$/.test(form.get("prazo_legal") || "") ? form.get("prazo_legal") : null;
+    let data = /^\d{4}-\d{2}-\d{2}$/.test(form.get("prazo_interno") || "") ? form.get("prazo_interno") : null;
+    if (t.quadro === "prazos") data = ajustarPrazoInterno(data, legal, await carregarFeriados(env.DB));
     const hora = /^\d{2}:\d{2}$/.test(form.get("hora") || "") ? form.get("hora") : null;
     const validacao = t.quadro === "prazos" && usuario.valida_pecas ? (form.get("exige_validacao") ? 1 : 0) : t.exige_validacao;
     const mud = [];

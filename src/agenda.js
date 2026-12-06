@@ -178,18 +178,20 @@ export async function telaAgenda(env, usuario, url, usuarios, hoje, admin, edito
       <input type="hidden" name="volta" value="${esc(url.pathname + url.search)}">
       <label>Tipo<select name="quadro" id="novo-quadro">${tipos.map(([k]) => `<option value="${k}" ${k === "tarefas" ? "selected" : ""}>${esc(ROTULO_QUADRO[k])}</option>`).join("")}</select></label>
       <label style="flex:1 1 300px">Título<input name="titulo" required placeholder="Ex.: Alvará/MLE, Audiência JEC, ligar para o cliente"></label>
-      <label>Data<input type="date" name="prazo_interno" id="novo-data" value="${esc(diaRef)}" required></label>
+      <label class="so-prazo">Prazo legal (fatal)<input type="date" name="prazo_legal" id="novo-legal"></label>
+      <label><span id="rot-data">Data</span><input type="date" name="prazo_interno" id="novo-data" value="${esc(diaRef)}"></label>
       <label>Hora<input type="time" name="hora"></label>
       <label style="flex:1 1 220px">Processo<input name="processo" placeholder="opcional"></label>
       ${podeAtribuir ? `<label>Responsável<select name="responsavel">${usuarios.map((u) => `<option value="${esc(u.email)}" ${u.email === usuario.email ? "selected" : ""}>${esc(u.nome)}</option>`).join("")}</select></label>` : ""}
-      <label class="so-prazo">Prazo legal<input type="date" name="prazo_legal"></label>
+      <p class="so-prazo meta" style="flex:1 1 100%;margin:0">Prazo: o protocolo fica no dia útil anterior ao prazo legal. Se a data informada for posterior, o sistema ajusta.</p>
       <label class="so-prazo" style="flex-direction:row;align-items:center;gap:4px"><input type="checkbox" name="exige_validacao" value="1">Exige validação do Dr. Diego</label>
       <label style="flex:1 1 100%">Observações<input name="observacoes" placeholder="opcional"></label>
       <button class="ocre">Incluir</button> <button type="button" class="claro" onclick="this.closest('dialog').close()">Cancelar</button>
     </form></dialog>
     <script>
     (function(){var d=document.getElementById("novo-item"),q=document.getElementById("novo-quadro");
-    function ajusta(){document.querySelectorAll(".so-prazo").forEach(function(e){e.style.display=q.value==="prazos"?"":"none"})}
+    function ajusta(){var p=q.value==="prazos";document.querySelectorAll(".so-prazo").forEach(function(e){e.style.display=p?"":"none"});
+    document.getElementById("rot-data").textContent=p?"Protocolar até":"Data";document.getElementById("novo-legal").required=p;document.getElementById("novo-data").required=!p}
     q.addEventListener("change",ajusta);ajusta();
     document.querySelectorAll("[data-novo]").forEach(function(b){b.addEventListener("click",function(){d.showModal()})});
     document.querySelectorAll(".cal .add").forEach(function(b){b.addEventListener("click",function(){document.getElementById("novo-data").value=b.dataset.dia;d.showModal()})});})();
