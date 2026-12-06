@@ -1,3 +1,4 @@
+import { SISTEMAS, segredosConfigurados } from "./eproc.js";
 // Administração: equipe, perfis e liberação do login na Cloudflare.
 import { esc } from "./ui.js";
 import { listarPecas } from "./pop.js";
@@ -76,6 +77,17 @@ export async function telaAdmin(env, msg = "") {
       <label style="flex:1">Nova chave pública do DataJud (só se o CNJ trocar; deixe vazio para manter)<input name="chave" placeholder="cole aqui a chave divulgada no datajud-wiki do CNJ"></label>
       <button class="claro">Salvar</button><button class="ocre" name="rodar" value="1">Atualizar 40 processos agora</button>
     </form></div>`;
+  const pendEproc = await env.DB.prepare("SELECT COUNT(*) n, SUM(CASE WHEN status='nova' THEN 1 ELSE 0 END) abertas FROM publicacoes WHERE id LIKE 'eproc:%'").first().catch(() => null);
+  const blocoTribunais = `<div class="painel" id="tribunais"><h2>Tribunais com login do advogado</h2>
+    <div class="sub">A rotina lê a lista de intimações pendentes (antes da publicação no DJEN) e cria um item ☁️ em Publicações para cada uma. Só lista: nunca aciona "Abrir Prazo" nem abre documento. Login, senha e semente do 2FA ficam como segredos na Cloudflare, cadastrados por você. ${pendEproc ? `Capturadas até agora: ${pendEproc.n || 0} (${pendEproc.abertas || 0} a tratar).` : ""}</div>
+    <table class="tab"><tr><th>Sistema</th><th>Segredos na Cloudflare</th><th>Situação</th></tr>
+    ${SISTEMAS.map((x) => `<tr><td>${esc(x.nome)}</td><td>${x.segredos.length ? x.segredos.map((n) => `<code>${n}</code> ${env[n] ? "✔" : "✗"}`).join("<br>") : "a definir"}</td><td>${x.pronto ? (segredosConfigurados(env, x) ? "ativo" : "aguardando segredos") : "em construção"}</td></tr>`).join("")}
+    </table>
+    <form class="linha" method="post" action="/admin/eproc-lista" enctype="multipart/form-data" style="margin-top:10px">
+      <label style="flex:1">Enquanto o login automático não fica pronto: no eproc, abra "Processos pendentes de citação/intimação", salve a página (Ctrl+S, "somente HTML") e envie aqui<input type="file" name="arquivo" accept=".html,.htm" required></label>
+      <select name="grau"><option>1º grau</option><option>2º grau</option></select>
+      <button class="ocre">Importar pendentes</button>
+    </form></div>`;
   const blocoImpulso = `<div class="painel" id="impulso"><h2>Alerta de processo parado</h2>
     <div class="sub">Todo dia útil, após a captura do DJEN, o sistema procura processos ativos cujo último movimento cadastrado (publicação, histórico, tarefa ou importação) passou do limite, e cria uma tarefa de cobrar andamento no quadro Tarefas, em rodízio entre estagiários e advogados (sem os administradores), com prazo no próximo dia útil.</div>
     <form class="linha" method="post" action="/admin/impulso">
@@ -119,6 +131,7 @@ export async function telaAdmin(env, msg = "") {
     ${blocoPecas}
     ${blocoImpulso}
     ${blocoDataJud}
+    ${blocoTribunais}
     <div class="painel"><h2>Equipe</h2><div class="sub">Perfil, permissões e situação de cada colaborador</div>
       <table>${linhas}</table></div>
     <div class="grade">

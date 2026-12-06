@@ -28,6 +28,7 @@ import { preencherPartesEClientes } from "./partes.js";
 import { telaIndicadores } from "./indicadores.js";
 import { gerarTarefasImpulso, salvarConfig } from "./impulso.js";
 import { sincronizarDataJud } from "./datajud.js";
+import { lerPendentes, gravarPendentes } from "./eproc.js";
 import { importarAstrea, lerPlanilha } from "./importar.js";
 import { pesquisar, telaJurisprudencia } from "./jurisprudencia.js";
 import { adicionarTratamento, concluirPublicacao, exportarPublicacoes, removerTratamento, telaListaPublicacoes, telaPublicacao } from "./publicacoes.js";
@@ -563,6 +564,17 @@ export default {
         if (!ADMIN(usuario)) return paginaErro("Somente administradores.");
         await extrairJurimetriaPendentes(env, 40);
         return redirecionar("/indicadores?aba=jurimetria");
+      }
+      if (url.pathname === "/admin/eproc-lista") {
+        if (!ADMIN(usuario)) return paginaErro("Somente administradores.");
+        const arq = form.get("arquivo");
+        if (!arq || typeof arq === "string") return redirecionar(`/admin?msg=${encodeURIComponent("Envie o arquivo .html da lista.")}#tribunais`);
+        const bytes = new Uint8Array(await arq.arrayBuffer());
+        let html = new TextDecoder("utf-8").decode(bytes);
+        if (/charset=["']?(iso-8859-1|windows-1252)/i.test(html.slice(0, 3000)) || html.includes("\ufffd")) html = new TextDecoder("windows-1252").decode(bytes);
+        const linhas = lerPendentes(html);
+        const novas = await gravarPendentes(env.DB, linhas, String(form.get("grau") || "1º grau"));
+        return redirecionar(`/admin?msg=${encodeURIComponent(`Lista do eproc: ${linhas.length} intimações lidas, ${novas} novas em Publicações (☁️).`)}#tribunais`);
       }
       if (url.pathname === "/admin/datajud") {
         if (!ADMIN(usuario)) return paginaErro("Somente administradores.");
