@@ -51,7 +51,7 @@ export function regraDaPeca(nome) {
 export const ROTULO_QUADRO = { prazos: "Prazo", iniciais: "Inicial", audiencias: "Audiência", eventos: "Evento", tarefas: "Tarefa" };
 
 export const QUADROS = {
-  prazos: { titulo: "Prazos e publicações", colunas: ["A fazer", "Em andamento", "Revisão", "Protocolado"] },
+  prazos: { titulo: "Prazos", colunas: ["A fazer", "Em andamento", "Revisão", "Protocolado"] },
   iniciais: { titulo: "Iniciais", colunas: ["Elaborar inicial", "Revisão", "Distribuir/ajuizar", "Distribuída"] },
   audiencias: { titulo: "Audiências", colunas: ["Agendada", "Preparação", "Realizada"] },
   eventos: { titulo: "Eventos", colunas: ["Agendado", "Realizado"] },
