@@ -222,7 +222,7 @@ export async function telaPublicacao(env, usuario, id, usuarios, podeLer, novo) 
       ${ia ? `<div style="background:#F7F3EA;border-radius:8px;padding:10px 12px;margin-bottom:12px;font-size:14px"><strong>Resumo da IA:</strong> ${esc(ia.resumo || "")}
         <div class="meta" style="margin-top:4px">Sugestão: ${esc(ia.peca_sugerida || "")}${ia.motivo ? " · " + esc(ia.motivo) : ""}</div>
         ${ia.foge_do_pedido === true ? '<div class="alerta">A DECISÃO PODE FUGIR DO PEDIDO. Conferir o dispositivo palavra por palavra.</div>' : ""}</div>`
-        : `<form method="post" action="/publicacoes/${esc(id)}/classificar" style="margin-bottom:10px"><button class="claro">Classificar com IA agora</button></form>`}
+        : `<form method="post" action="/publicacoes/${esc(id)}/classificar" style="margin-bottom:10px"><button class="claro">Classificar com IA agora</button>${p.ia_erro ? ` <span class="meta" style="color:var(--alerta)">Última falha da IA: ${esc(p.ia_erro)}</span>` : ""}</form>`}
       <pre>${esc(p.texto || (p.sigiloso ? "Processo sigiloso: o teor está disponível apenas no sistema do tribunal." : ""))}</pre></div>`;
 
   const direita = `<div>

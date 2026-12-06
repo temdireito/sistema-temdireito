@@ -109,7 +109,7 @@ ${String(pub.texto || "").slice(0, 12000)}
   const texto = (dados.content || []).map((c) => c.text || "").join("");
   const inicio = texto.indexOf("{");
   const fim = texto.lastIndexOf("}");
-  if (inicio < 0 || fim < 0) throw new Error("Resposta da IA sem JSON.");
+  if (inicio < 0 || fim < 0) throw new Error(`Resposta da IA sem JSON (stop: ${dados.stop_reason || "?"}; modelo: ${dados.model || "?"}): ${texto.slice(0, 160)}`);
   const r = JSON.parse(texto.slice(inicio, fim + 1));
 
   // Garante que a IA só usou nomes da lista.
