@@ -1,6 +1,6 @@
 // Processos e casos: uma pasta por processo, com incidentes vinculados ao principal.
 import { esc } from "./ui.js";
-import { formatarData } from "./pop.js";
+import { ajustarPrazoInterno, carregarFeriados, formatarData } from "./pop.js";
 import { clienteSugerido, idDoCampoCliente, nomeDoAutor, normalizarNome, opcoesClientesDatalist } from "./clientes.js";
 
 export const CORES_ETIQUETA = { padrao: "Bege", ocre: "Ocre", roxo: "Roxo", vermelha: "Vermelho", azul: "Azul" };
@@ -507,9 +507,8 @@ export async function criarAtividade(env, usuario, numero, form) {
   const data = str(form, "data");
   if (!titulo || !data) return null;
   const p = await env.DB.prepare("SELECT numero_mascara FROM processos WHERE numero = ?").bind(numero).first();
-  let prazo = data;
   const legal = str(form, "prazo_legal");
-  if (legal && prazo > legal) prazo = legal;
+  const prazo = t.quadro === "prazos" ? ajustarPrazoInterno(data, legal, await carregarFeriados(env.DB)) : data;
   const res = await env.DB.prepare(
     `INSERT INTO tarefas (quadro, coluna, titulo, peca, processo, responsavel, prazo_interno, prazo_legal,
       exige_validacao, observacoes, criada_por, tipo, hora) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`

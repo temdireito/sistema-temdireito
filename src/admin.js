@@ -79,6 +79,7 @@ export async function telaAdmin(env, msg = "") {
         <label title="Segure Ctrl para marcar mais de um">Responsáveis fixos<select name="responsavel" multiple size="3">${optResp(x.responsavel)}</select></label>
         <label style="width:110px">Prazo (dias úteis)<input type="number" min="0" max="60" name="dias" value="${x.dias ?? ""}" placeholder="informar"></label>
         <label style="flex-direction:row;align-items:center;gap:4px"><input type="checkbox" name="validacao" value="1" ${x.validacao ? "checked" : ""}>Valida Dr. Diego</label>
+        <label style="flex-direction:row;align-items:center;gap:4px" title="Cria a atividade de cálculo atualizado e o checklist de custas do principal e dos incidentes"><input type="checkbox" name="exige_calculo" value="1" ${x.exige_calculo ? "checked" : ""}>Exige cálculo</label>
         ${x.pendente ? '<span class="tag vermelha">em suspenso</span>' : ""}
         <button class="claro" name="acao" value="salvar">Salvar</button>
         <button class="claro" name="acao" value="${x.ativo ? "desativar" : "ativar"}">${x.ativo ? "Desativar" : "Reativar"}</button>
@@ -88,6 +89,7 @@ export async function telaAdmin(env, msg = "") {
       <label title="Segure Ctrl para marcar mais de um">Responsáveis fixos<select name="responsavel" multiple size="3">${optResp("leitor")}</select></label>
       <label style="width:110px">Prazo (dias úteis)<input type="number" min="0" max="60" name="dias"></label>
       <label style="flex-direction:row;align-items:center;gap:4px"><input type="checkbox" name="validacao" value="1" checked>Valida Dr. Diego</label>
+      <label style="flex-direction:row;align-items:center;gap:4px"><input type="checkbox" name="exige_calculo" value="1">Exige cálculo</label>
       <button class="ocre" name="acao" value="criar">Incluir</button>
     </form></div>`;
   return `${msg ? `<div class="aviso" style="white-space:pre-line">${esc(msg)}</div>` : ""}
@@ -213,10 +215,11 @@ export async function salvarPeca(env, form, usuario) {
   const dias = /^\d+$/.test(diasTxt) ? Number(diasTxt) : null;
   const resp = form.getAll("responsavel").map(String).filter(Boolean).join(",") || "leitor";
   const validacao = form.get("validacao") ? 1 : 0;
+  const calculo = form.get("exige_calculo") ? 1 : 0;
   if (acao === "criar") {
     if (!nome) return "Informe o nome da peça.";
-    await env.DB.prepare("INSERT OR IGNORE INTO pecas (nome, responsavel, dias, validacao, pendente, criado_por) VALUES (?, ?, ?, ?, ?, ?)")
-      .bind(nome, resp, dias, validacao, dias === null ? 1 : 0, usuario.email).run();
+    await env.DB.prepare("INSERT OR IGNORE INTO pecas (nome, responsavel, dias, validacao, pendente, criado_por, exige_calculo) VALUES (?, ?, ?, ?, ?, ?, ?)")
+      .bind(nome, resp, dias, validacao, dias === null ? 1 : 0, usuario.email, calculo).run();
     return `Peça "${nome}" incluída${dias === null ? " (em suspenso até definir o prazo)" : ""}.`;
   }
   if (acao === "ativar" || acao === "desativar") {
@@ -225,8 +228,8 @@ export async function salvarPeca(env, form, usuario) {
   }
   if (!nome) return "Informe o nome da peça.";
   // Prazo definido tira a peça do suspenso; a pessoa pode deixar sem prazo de propósito (prazo informado manualmente).
-  await env.DB.prepare("UPDATE pecas SET nome = ?, responsavel = ?, dias = ?, validacao = ?, pendente = 0 WHERE nome = ?")
-    .bind(nome, resp, dias, validacao, original).run();
+  await env.DB.prepare("UPDATE pecas SET nome = ?, responsavel = ?, dias = ?, validacao = ?, exige_calculo = ?, pendente = 0 WHERE nome = ?")
+    .bind(nome, resp, dias, validacao, calculo, original).run();
   if (nome !== original) await env.DB.prepare("UPDATE tarefas SET peca = ? WHERE peca = ?").bind(nome, original).run();
   return `Peça "${nome}" salva.`;
 }

@@ -21,7 +21,7 @@ import {
 } from "./processos.js";
 import { criarCliente, editarCliente, nomeDoAutor, telaCliente, telaClientes, vincularAutomatico } from "./clientes.js";
 import { relatorioAgenda, telaAgenda } from "./agenda.js";
-import { alterarTarefa, baixarArquivo, comentar, itemTarefa, telaTarefa } from "./tarefas.js";
+import { alterarTarefa, aplicarRotinaCalculo, baixarArquivo, comentar, itemTarefa, telaTarefa } from "./tarefas.js";
 import { preencherPartesEClientes } from "./partes.js";
 import { telaIndicadores } from "./indicadores.js";
 import { importarAstrea, lerPlanilha } from "./importar.js";
@@ -297,6 +297,7 @@ async function confirmarPublicacao(env, usuario, id, form) {
     .bind(usuario.email, id)
     .run();
   await registrarEvento(env.DB, res.meta.last_row_id, usuario.email, "criada", null, "A fazer");
+  await aplicarRotinaCalculo(env.DB, res.meta.last_row_id, usuario.email);
   return redirecionar("/publicacoes");
 }
 
@@ -474,6 +475,7 @@ async function criarTarefa(env, usuario, form) {
       interno, hora, legal, validacao, String(form.get("observacoes") || "").trim() || null, usuario.email)
     .run();
   await registrarEvento(env.DB, res.meta.last_row_id, usuario.email, "criada", null, QUADROS[chave].colunas[0]);
+  await aplicarRotinaCalculo(env.DB, res.meta.last_row_id, usuario.email);
   return redirecionar(destino);
 }
 
@@ -574,7 +576,7 @@ export default {
         if (acao === "reabrir") await reabrir(env, num);
         if (acao === "atividade") {
           const id = await criarAtividade(env, usuario, num, form);
-          if (id) await registrarEvento(env.DB, id, usuario.email, "criada", null, "nova");
+          if (id) { await registrarEvento(env.DB, id, usuario.email, "criada", null, "nova"); await aplicarRotinaCalculo(env.DB, id, usuario.email); }
         }
         if (acao === "historico") await criarHistorico(env, usuario, num, form);
         return redirecionar(volta.startsWith("/") ? volta.replace(/[?&]novo=[^&#]*/, "") : `/processos/${num}`);

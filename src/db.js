@@ -269,6 +269,12 @@ export async function garantirEsquema(db) {
       await db.prepare(sql).run();
     } catch {}
   }
+  // Peças que exigem cálculo atualizado: marcação inicial, feita só quando a coluna nasce.
+  try {
+    await db.prepare("ALTER TABLE pecas ADD COLUMN exige_calculo INTEGER NOT NULL DEFAULT 0").run();
+    await db.prepare(`UPDATE pecas SET exige_calculo = 1 WHERE nome IN ('Cumprimento Definitivo', 'Resposta à Impugnação ao Cumprimento',
+      'Pedido de Bloqueio / Penhora', 'Pedido de Penhora', 'Manifestação no Cumprimento de Sentença')`).run();
+  } catch {}
   // Cria a pasta de cada processo que já tem publicação.
   await db.prepare(
     `INSERT OR IGNORE INTO processos (numero, numero_mascara, tribunal, orgao, classe, ultima_mov)

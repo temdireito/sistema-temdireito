@@ -260,6 +260,8 @@ export async function telaTarefa(env, usuario, id, aba, nomes, modal = false, ho
   } else {
     conteudo = `<div class="painel"><h2>Atividades</h2><div class="sub">Etapas para cumprir ${t.quadro === "prazos" ? "o prazo" : "a tarefa"}</div>
       ${listaItens("atividade") || `<p class="vazio">${esc(ROTULO_QUADRO[t.quadro])} ainda sem atividades.</p>`}
+      ${editar && t.quadro === "prazos" && !itens.some((x) => x.texto.startsWith("Elaborar cálculo atualizado"))
+        ? `${acao("rotina_calculo")}<button class="claro" style="margin:8px 0">＋ Incluir rotina de cálculo atualizado e custas</button></form>` : ""}
       ${editar ? `<form id="novo" class="linha" method="post" action="${base}/item">${hid("atividades")}<input type="hidden" name="tipo" value="atividade"><input type="hidden" name="acao" value="criar">
         <label style="flex:1 1 260px">Nova atividade<input name="texto" required placeholder="Ex.: levantar folhas da intimação pessoal"></label>
         <label>Responsável<select name="responsavel">${usuarios.map((u) => `<option value="${esc(u.email)}" ${u.email === t.responsavel ? "selected" : ""}>${esc(u.nome)}</option>`).join("")}</select></label>
@@ -306,6 +308,8 @@ export async function alterarTarefa(env, usuario, id, form) {
     if (!podeIrPara(t.quadro, t.coluna, destino)) return ordem;
     await env.DB.prepare("UPDATE tarefas SET coluna = ?, concluida_em = ? WHERE id = ?").bind(destino, destino === ultima ? new Date().toISOString() : null, id).run();
     await ev("moveu", t.coluna, destino);
+  } else if (acao === "rotina_calculo") {
+    await aplicarRotinaCalculo(env.DB, id, usuario.email, true);
   } else if (acao === "devolver") {
     if (t.quadro !== "prazos" || t.coluna !== "Revisão") return "Só é possível devolver um prazo que está em Revisão.";
     const motivo = String(form.get("motivo") || "").trim();
@@ -433,4 +437,33 @@ export async function baixarArquivo(env, usuario, id) {
       "content-disposition": `attachment; filename*=UTF-8''${encodeURIComponent(a.nome)}`,
     },
   });
+}
+
+// Rotina de cálculo: toda manifestação que exige cálculo atualizado recebe a atividade de cálculo
+// e um checklist para cobrar as custas pagas no principal e em cada incidente (execução, agravos, apelação).
+export async function aplicarRotinaCalculo(db, tarefaId, usuario, forcar = false) {
+  const t = await db.prepare("SELECT * FROM tarefas WHERE id = ?").bind(tarefaId).first();
+  if (!t || t.quadro !== "prazos") return false;
+  if (!forcar) {
+    const peca = await db.prepare("SELECT exige_calculo FROM pecas WHERE nome = ?").bind(t.peca || "").first();
+    if (!peca?.exige_calculo) return false;
+  }
+  const ja = await db.prepare("SELECT 1 FROM tarefa_itens WHERE tarefa_id = ? AND texto LIKE 'Elaborar cálculo atualizado%'").bind(tarefaId).first();
+  if (ja) return false;
+  const numero = String(t.processo || "").replace(/\D/g, "");
+  const proc = numero ? await db.prepare("SELECT numero, principal FROM processos WHERE numero = ?").bind(numero).first() : null;
+  const raiz = proc?.principal || proc?.numero || numero;
+  const { results: familia } = raiz
+    ? await db.prepare("SELECT numero, numero_mascara, classe, principal FROM processos WHERE numero = ? OR principal = ? ORDER BY principal IS NOT NULL, criado_em").bind(raiz, raiz).all()
+    : { results: [] };
+  const ins = db.prepare("INSERT INTO tarefa_itens (tarefa_id, tipo, texto, responsavel, data, criado_por) VALUES (?, ?, ?, ?, ?, ?)");
+  const lote = [ins.bind(tarefaId, "atividade", "Elaborar cálculo atualizado (correção monetária, juros, multa, honorários e art. 523 do CPC, se cabível)", t.responsavel, t.prazo_interno, usuario)];
+  for (const f of familia.length ? familia : [{ numero_mascara: t.processo, classe: "Processo", principal: null }]) {
+    lote.push(ins.bind(tarefaId, "checklist", `Levantar custas pagas: ${f.classe || "Processo"} ${f.numero_mascara || f.numero || ""}${f.principal ? "" : " (principal)"}`, null, null, usuario));
+  }
+  lote.push(ins.bind(tarefaId, "checklist", "Conferir guias e comprovantes: custas iniciais, preparo, diligências de oficial e taxas", null, null, usuario));
+  lote.push(ins.bind(tarefaId, "checklist", "Incluir todas as custas pagas no cálculo e no pedido", null, null, usuario));
+  await db.batch(lote);
+  await registrarEvento(db, tarefaId, usuario, "item", null, `incluiu a rotina de cálculo atualizado e custas (${familia.length || 1} processo(s))`);
+  return true;
 }
