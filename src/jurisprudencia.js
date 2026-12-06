@@ -71,7 +71,9 @@ async function chamarIA(env, sistema, conteudo, maxTokens = 1500) {
   if (!resp.ok) throw new Error(`API respondeu ${resp.status}`);
   const d = await resp.json();
   const t = (d.content || []).map((c) => c.text || "").join("");
-  return JSON.parse(t.slice(t.indexOf("{"), t.lastIndexOf("}") + 1));
+  const a = t.indexOf("{"), b = t.lastIndexOf("}");
+  if (a < 0 || b < a) throw new Error(`IA sem JSON (stop: ${d.stop_reason || "?"}; modelo: ${d.model || "?"}): ${t.slice(0, 160) || JSON.stringify(d).slice(0, 160)}`);
+  return JSON.parse(t.slice(a, b + 1));
 }
 
 const SIS_TERMOS = `Você converte uma pergunta de pesquisa jurídica em termos para a busca de jurisprudência do eproc do TJSP.
@@ -107,21 +109,29 @@ export async function pesquisar(env, usuario, form) {
   let termos = String(form.get("termos") || "").trim().slice(0, 200);
   let tipos = form.getAll("tipo").map(String).filter((t) => TIPOS[t]);
   const origens = form.getAll("origem").map(String).filter((o) => ORIGENS[o]);
+  const termosSimples = () => pergunta.toLowerCase().replace(/[^\p{L}\p{N}\s]/gu, " ").split(/\s+/).filter((w) => w.length > 3 && !["sobre", "contra", "quando", "valores", "fixados", "porque", "para", "pelo", "pela", "como"].includes(w)).slice(0, 4).join(" e ");
+  let avisoTermos = "";
   if (!termos && !env.ANTHROPIC_API_KEY) {
     // Sem a chave da IA: usa as palavras principais da pergunta.
     termos = pergunta.toLowerCase().replace(/[^\p{L}\p{N}\s]/gu, " ").split(/\s+/).filter((w) => w.length > 3 && !["sobre", "contra", "quando", "valores", "fixados", "porque", "para", "pelo", "pela", "como"].includes(w)).slice(0, 4).join(" e ");
   }
   if (!termos) {
-    const t = await chamarIA(env, SIS_TERMOS, pergunta, 200);
-    termos = String(t.termos || "").slice(0, 200);
-    if (!tipos.length && Array.isArray(t.tipos)) tipos = t.tipos.map(String).filter((x) => TIPOS[x]);
+    try {
+      const t = await chamarIA(env, SIS_TERMOS, pergunta, 300);
+      termos = String(t.termos || "").slice(0, 200);
+      if (!tipos.length && Array.isArray(t.tipos)) tipos = t.tipos.map(String).filter((x) => TIPOS[x]);
+    } catch (e) {
+      avisoTermos = e.message;
+    }
+    if (!termos) termos = termosSimples();
   }
   const filtros = { origens: origens.length ? origens : ["4", "5", "3"], tipos, campo: form.get("campo") === "E" ? "E" : "I", dtIni: String(form.get("dt_ini") || ""), dtFim: String(form.get("dt_fim") || "") };
   const { total, julgados } = await buscarEproc({ termos, ...filtros });
 
+  const errosIA = [];
   const classif = julgados.length ? await emLotes(julgados, 10, async (lote) => {
     const conteudo = `Pergunta: ${pergunta}\n\n` + lote.map(([i, j]) => `<julgado i="${i}" tipo="${j.tipo}" classe="${j.classe}">\n${j.texto.slice(0, 2200)}\n</julgado>`).join("\n");
-    try { return (await chamarIA(env, SIS_CLASSIFICA, conteudo, 2000)).itens || []; } catch { return []; }
+    try { return (await chamarIA(env, SIS_CLASSIFICA, conteudo, 3000)).itens || []; } catch (e) { errosIA.push(e.message); return []; }
   }) : [];
   for (const c of classif) if (julgados[c.i]) Object.assign(julgados[c.i], { favor: c.favor, recurso: c.recurso, multa_diaria: c.multa_diaria, dano_moral: c.dano_moral, tese: c.tese, fundamento: c.fundamento, responde: c.responde });
 
@@ -135,6 +145,8 @@ export async function pesquisar(env, usuario, form) {
     sintese.sintese = String(sintese.sintese || "").replace(/\d{7}-\d{2}\.\d{4}\.\d\.\d{2}\.\d{4}/g, (n) => (validos.has(n) ? n : "[número não confirmado removido]"));
     sintese.destaques = (sintese.destaques || []).filter((n) => validos.has(n));
   }
+  if (errosIA.length) sintese.aviso = `Falha na classificação de ${errosIA.length} lote(s): ${errosIA[0]}`;
+  if (avisoTermos) sintese.aviso = `Termos montados sem a IA: ${avisoTermos}`;
   const enxuto = julgados.map((j) => ({ ...j, texto: j.texto.slice(0, 1800) }));
   const r = await env.DB.prepare(
     "INSERT INTO jurisprudencia_pesquisas (pergunta, termos, tribunal, filtros, total, resultado, criado_por) VALUES (?, ?, 'TJSP (eproc)', ?, ?, ?, ?)"
@@ -207,6 +219,7 @@ export async function telaJurisprudencia(env, url, usuario) {
       <div class="meta">${esc(p.tribunal)} · termos: <code>${esc(p.termos)}</code> · ${p.total.toLocaleString("pt-BR")} encontrados no tribunal, ${julgados.length} analisados · ${esc(String(p.criado_em).slice(0, 16))} UTC</div></div>
       <a href="/jurisprudencia">Nova pesquisa</a></div>
       ${sintese?.sintese ? `<p style="margin:12px 0 0;line-height:1.6">${esc(sintese.sintese)}</p>` : ""}
+      ${sintese?.aviso ? `<div class="meta" style="color:var(--alerta);margin-top:6px">${esc(sintese.aviso)}</div>` : ""}
       ${sintese?.destaques?.length ? `<div class="meta" style="margin-top:6px">Destaques: ${sintese.destaques.map((n) => `<a href="#j-${esc(n)}">${esc(n)}</a>`).join(" · ")}</div>` : ""}
     </div>
     <div class="jp-grade">
