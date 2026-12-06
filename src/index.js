@@ -12,6 +12,8 @@ import {
   regraDaPeca,
   somarDiasUteis,
   ajustarPrazoInterno,
+  diaUtilAnterior,
+  proximoDiaUtil,
   podeIrPara,
 } from "./pop.js";
 import { esc, pagina, paginaErro, paginaModal, redirecionar } from "./ui.js";
@@ -205,14 +207,24 @@ async function telaPublicacoes(env, usuario, url) {
           ? `<span class="tag">sem providência</span>`
           : "";
 
+      const linhaProv = (tipo, peca, resp, prazoSug) => `<div class="prov" style="display:flex;gap:8px;flex-wrap:wrap;align-items:flex-end;border-left:3px solid var(--ocre);padding:6px 0 6px 10px;margin:6px 0">
+          <label>Tipo<select name="tipo[]">${[["prazo", "Prazo"], ["audiencia", "Audiência"], ["tarefa", "Tarefa"]].map(([v, r]) => `<option value="${v}" ${v === tipo ? "selected" : ""}>${r}</option>`).join("")}</select></label>
+          <label style="flex:1 1 260px">Peça / providência<input name="peca[]" list="lista-pecas" value="${esc(peca)}" placeholder="Escolha da lista ou digite uma nova"></label>
+          <label>Responsável<select name="responsavel[]">${opcoesUsuarios(usuarios, resp)}</select></label>
+          <label>Prazo legal (fatal)<input type="date" name="prazo_legal[]"></label>
+          <label><span class="rot-data">${tipo === "audiencia" ? "Data da audiência" : "Protocolar até (sugerido)"}</span><input type="date" name="prazo_interno[]" value="${esc(prazoSug)}"></label>
+          <label>Hora<input type="time" name="hora[]"></label>
+          <button type="button" class="claro rem-prov" title="Remover esta providência">✕</button></div>`;
       const formulario =
         p.status === "nova" && podeLer
-          ? `<form class="linha" method="post" action="/publicacoes/${esc(p.id)}/confirmar">
-              <label style="flex:1 1 280px">Peça / providência<input name="peca" list="lista-pecas" value="${esc(sugerida)}" required placeholder="Escolha da lista ou digite uma nova peça"></label>
-              <label title="${dicaFixos}">Responsável<select name="responsavel">${opcoesUsuarios(usuarios, responsavelPadrao)}</select>${dicaFixos ? `<span class="meta" style="font-size:11px;max-width:260px">${dicaFixos}</span>` : ""}</label>
-              <label>Prazo legal (fatal)<input type="date" name="prazo_legal"></label>
-              <label>Protocolar até (sugerido)<input type="date" name="prazo_interno" value="${esc(prazoPadrao)}" title="Com prazo legal, o sistema ajusta para o dia útil anterior"></label>
-              <button class="ocre">Confirmar e criar tarefa</button>
+          ? `<form method="post" action="/publicacoes/${esc(p.id)}/confirmar" class="form-prov">
+              ${dicaFixos ? `<div class="meta" style="font-size:12px">${dicaFixos}</div>` : ""}
+              <div class="provs">${linhaProv("prazo", sugerida, responsavelPadrao, prazoPadrao)}</div>
+              <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:6px">
+                <button type="button" class="claro add-prov">+ Outra providência</button>
+                <button type="button" class="claro kit-aud" title="Audiência, orientar cliente ou contratar correspondente, pedido de cancelamento e réplica">+ Kit audiência</button>
+                <button class="ocre">Confirmar e criar</button>
+              </div>
             </form>
             <form class="linha" method="post" action="/publicacoes/${esc(p.id)}/sem-providencia">
               <button class="claro">Marcar como sem providência</button>
@@ -251,7 +263,24 @@ async function telaPublicacoes(env, usuario, url) {
       ${ultima ? `Última busca: ${esc(ultima.inicio)} UTC · ${esc(ultima.resultado)}` : "Nenhuma busca feita ainda."}</span>
     </div>
     ${datalistPecas}
-    <p class="meta">Peça que não está na lista: digite o nome. Ela é criada e fica em suspenso em Administração para definir responsável e prazo do POP.</p>
+    <script>
+    (function(){
+      var resp=${JSON.stringify(Object.fromEntries(pecas.map((x) => [x.nome, (fixos(x).map((e) => (e === "leitor" ? usuario.email : e)).filter((e) => nomesU[e]).sort((a, b) => (carga[a] || 0) - (carga[b] || 0))[0]) || usuario.email])))};
+      var KIT=[["audiencia","Audiência"],["tarefa","Orientar cliente sobre a audiência / contratar advogado correspondente"],["prazo","Cancelamento de audiência JEC"],["prazo","Réplica JEC (1 dia útil antes da audiência)"]];
+      function nova(form,tipo,peca){var base=form.querySelector('.prov');var n=base.cloneNode(true);n.querySelectorAll('input').forEach(function(i){i.value=''});
+        n.querySelector('[name="tipo[]"]').value=tipo;n.querySelector('[name="peca[]"]').value=peca;if(resp[peca])n.querySelector('[name="responsavel[]"]').value=resp[peca];
+        ajusta(n);form.querySelector('.provs').appendChild(n);}
+      function ajusta(l){var a=l.querySelector('[name="tipo[]"]').value==='audiencia';l.querySelector('.rot-data').textContent=a?'Data da audiência':'Protocolar até (sugerido)';}
+      document.addEventListener('click',function(e){var f=e.target.closest('.form-prov');if(!f)return;
+        if(e.target.classList.contains('add-prov'))nova(f,'prazo','');
+        if(e.target.classList.contains('kit-aud'))KIT.forEach(function(k){nova(f,k[0],k[1])});
+        if(e.target.classList.contains('rem-prov')){var ls=f.querySelectorAll('.prov');if(ls.length>1)e.target.closest('.prov').remove();}});
+      document.addEventListener('change',function(e){var l=e.target.closest('.prov');if(!l)return;
+        if(e.target.name==='tipo[]')ajusta(l);
+        if(e.target.name==='peca[]'&&resp[e.target.value])l.querySelector('[name="responsavel[]"]').value=resp[e.target.value];});
+    })();
+    </script>
+    <p class="meta">Use "+ Outra providência" quando a publicação pedir mais de uma ação, e "+ Kit audiência" para criar de uma vez a audiência, a orientação ao cliente, o pedido de cancelamento e a réplica. Peça que não está na lista: digite o nome. Ela é criada e fica em suspenso em Administração para definir responsável e prazo do POP.</p>
     ${cards || '<p class="vazio">Nenhuma publicação nesta lista.</p>'}`;
   return pagina({ titulo: "Publicações", subtitulo: "Captura diária do DJEN", usuario, ativo: "publicacoes", corpo, contadores: await contadores(env, usuario) });
 }
@@ -260,47 +289,56 @@ async function confirmarPublicacao(env, usuario, id, form) {
   if (!PODE_LER(usuario)) return paginaErro("Somente quem lê as publicações pode confirmar.");
   const pub = await env.DB.prepare("SELECT * FROM publicacoes WHERE id = ?").bind(id).first();
   if (!pub || pub.status !== "nova") return redirecionar("/publicacoes");
+  const col = (k) => form.getAll(k).map((v) => String(v || "").trim());
+  const tipos = col("tipo[]"), pecasF = col("peca[]"), resps = col("responsavel[]"), legais = col("prazo_legal[]"), internos = col("prazo_interno[]"), horas = col("hora[]");
+  const linhas = pecasF.map((peca, i) => ({ tipo: ["prazo", "audiencia", "tarefa"].includes(tipos[i]) ? tipos[i] : "prazo", peca, resp: resps[i] || usuario.email,
+    legal: /^\d{4}-\d{2}-\d{2}$/.test(legais[i]) ? legais[i] : null, interno: /^\d{4}-\d{2}-\d{2}$/.test(internos[i]) ? internos[i] : "", hora: /^\d{2}:\d{2}$/.test(horas[i]) ? horas[i] : null }))
+    .filter((l) => l.peca);
+  if (!linhas.length) return paginaErro("Informe ao menos uma providência.", 400);
+  if (linhas.length === 1 && linhas[0].peca === SEM_PROVIDENCIA) return marcarSemProvidencia(env, usuario, id);
 
-  const peca = String(form.get("peca") || "");
-  if (peca === SEM_PROVIDENCIA) return marcarSemProvidencia(env, usuario, id);
-
-  if (!peca.trim()) return paginaErro("Informe a peça ou providência.", 400);
+  const feriados = await carregarFeriados(env.DB);
   const pecas = await listarPecas(env.DB, true);
-  let regra = regraDaPeca(peca, pecas);
-  if (!regra && peca !== VERIFICAR_SIGILOSO) {
-    // Peça nova digitada pela equipe: entra na lista e fica pendente de regra.
-    await env.DB.prepare("INSERT OR IGNORE INTO pecas (nome, responsavel, dias, validacao, pendente, criado_por) VALUES (?, 'leitor', NULL, 1, 1, ?)")
-      .bind(peca.trim().slice(0, 120), usuario.email).run();
-    regra = { nome: peca, responsavel: "leitor", dias: null, validacao: true };
+  const audiencia = linhas.find((l) => l.tipo === "audiencia" && l.interno);
+  const erros = [];
+  for (const l of linhas) {
+    if (l.peca === SEM_PROVIDENCIA) { erros.push('"Sem providência" não pode ser combinada com outras providências.'); continue; }
+    if (l.tipo === "audiencia") { if (!l.interno) erros.push(`Informe a data da audiência (${l.peca}).`); continue; }
+    if (l.tipo === "tarefa") { l.interno ||= audiencia ? diaUtilAnteriorDe(audiencia.interno, feriados) : proximoUtil(feriados); continue; }
+    let regra = regraDaPeca(l.peca, pecas);
+    if (!regra && l.peca !== VERIFICAR_SIGILOSO) {
+      await env.DB.prepare("INSERT OR IGNORE INTO pecas (nome, responsavel, dias, validacao, pendente, criado_por) VALUES (?, 'leitor', NULL, 1, 1, ?)")
+        .bind(l.peca.slice(0, 120), usuario.email).run();
+      regra = { nome: l.peca, responsavel: "leitor", dias: null, validacao: true };
+    }
+    l.regra = regra;
+    // Providência vinculada à audiência (ex.: réplica JEC 1 dia útil antes): o fatal é a data da audiência.
+    if (!l.legal && audiencia && /antes da audi[eê]ncia|cancelamento de audi[eê]ncia/i.test(l.peca)) l.legal = audiencia.interno;
+    if (!l.interno && regra?.dias && pub.data_publicacao) l.interno = somarDiasUteis(pub.data_publicacao, regra.dias, feriados);
+    l.interno = ajustarPrazoInterno(l.interno, l.legal, feriados);
+    if (!l.interno) erros.push(`"${l.peca}": informe o prazo legal ou a data de protocolo (sem prazo automático no POP).`);
   }
-  const responsavel = String(form.get("responsavel") || usuario.email);
-  let prazoInterno = String(form.get("prazo_interno") || "");
-  const prazoLegal = String(form.get("prazo_legal") || "") || null;
-  if (!prazoInterno && regra?.dias && pub.data_publicacao) {
-    prazoInterno = somarDiasUteis(pub.data_publicacao, regra.dias, await carregarFeriados(env.DB));
-  }
-  // Protocolo sempre até o dia útil anterior ao prazo legal.
-  prazoInterno = ajustarPrazoInterno(prazoInterno, prazoLegal, await carregarFeriados(env.DB));
-  if (!prazoInterno) return paginaErro("Informe o prazo legal ou a data de protocolo: esta providência não tem prazo automático no POP.", 400);
+  if (erros.length) return paginaErro(erros.join(" "), 400);
 
-  const titulo = `${peca} · ${pub.processo_mascara || pub.processo || ""}`;
-  const res = await env.DB.prepare(
-    `INSERT INTO tarefas (quadro, coluna, titulo, peca, processo, publicacao_id, responsavel,
-      prazo_interno, prazo_legal, exige_validacao, criada_por)
-     VALUES ('prazos', 'A fazer', ?, ?, ?, ?, ?, ?, ?, ?, ?)`
-  )
-    .bind(titulo, peca, pub.processo_mascara || pub.processo, pub.id, responsavel, prazoInterno, prazoLegal,
-      regra?.validacao ? 1 : 0, usuario.email)
-    .run();
-  await env.DB.prepare(
-    "UPDATE publicacoes SET status = 'confirmada', confirmada_por = ?, confirmada_em = datetime('now') WHERE id = ?"
-  )
-    .bind(usuario.email, id)
-    .run();
-  await registrarEvento(env.DB, res.meta.last_row_id, usuario.email, "criada", null, "A fazer");
-  await aplicarRotinaCalculo(env.DB, res.meta.last_row_id, usuario.email);
+  const proc = pub.processo_mascara || pub.processo;
+  for (const l of linhas) {
+    const quadro = l.tipo === "audiencia" ? "audiencias" : l.tipo === "tarefa" ? "tarefas" : "prazos";
+    const coluna = QUADROS[quadro].colunas[0];
+    const res = await env.DB.prepare(
+      `INSERT INTO tarefas (quadro, coluna, titulo, peca, processo, publicacao_id, responsavel, prazo_interno, prazo_legal, hora, exige_validacao, criada_por)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+    ).bind(quadro, coluna, `${l.peca} · ${proc || ""}`, l.peca, proc, pub.id, l.resp, l.interno, l.legal, l.hora,
+      quadro === "prazos" && l.regra?.validacao ? 1 : 0, usuario.email).run();
+    await registrarEvento(env.DB, res.meta.last_row_id, usuario.email, "criada", null, coluna);
+    if (quadro === "prazos") await aplicarRotinaCalculo(env.DB, res.meta.last_row_id, usuario.email);
+  }
+  await env.DB.prepare("UPDATE publicacoes SET status = 'confirmada', confirmada_por = ?, confirmada_em = datetime('now') WHERE id = ?")
+    .bind(usuario.email, id).run();
   return redirecionar("/publicacoes");
 }
+
+const diaUtilAnteriorDe = (d, f) => diaUtilAnterior(d, f);
+const proximoUtil = (f) => proximoDiaUtil(hojeSP(), f);
 
 async function marcarSemProvidencia(env, usuario, id) {
   if (!PODE_LER(usuario)) return paginaErro("Somente quem lê as publicações pode marcar.");

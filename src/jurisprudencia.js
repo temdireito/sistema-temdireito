@@ -46,7 +46,7 @@ export async function buscarEproc({ termos, origens = ["4", "5", "3"], tipos = [
     const inteiro = link("inteiroTeor");
     return {
       tipo: semTags((p.match(/resValueTipoJurisprudencia[^>]*>([\s\S]*?)<\/div>/) || [])[1]),
-      processo: semTags((p.match(/class="numero-processo"[^>]*>([\s\S]*?)<\/a>/) || [])[1]).replace(/\/SP$/, ""),
+      processo: semTags((p.match(/class="numero-processo"[^>]*>([\s\S]*?)<\/a>/) || [])[1]).replace(/\/[A-Z]{2,5}$/, ""),
       classe: semTags((p.match(/class="numero-processo"[^>]*>[\s\S]*?<\/a>[\s\S]*?<span[^>]*>([\s\S]*?)<\/span>/) || [])[1]).replace(/^\w+\s*-\s*/, ""),
       orgao: campoV("ÓRGÃO JULGADOR|ÓRGÃO|ORGAO JULGADOR"),
       data: campoV("DATA DO JULGAMENTO"),
@@ -107,6 +107,10 @@ export async function pesquisar(env, usuario, form) {
   let termos = String(form.get("termos") || "").trim().slice(0, 200);
   let tipos = form.getAll("tipo").map(String).filter((t) => TIPOS[t]);
   const origens = form.getAll("origem").map(String).filter((o) => ORIGENS[o]);
+  if (!termos && !env.ANTHROPIC_API_KEY) {
+    // Sem a chave da IA: usa as palavras principais da pergunta.
+    termos = pergunta.toLowerCase().replace(/[^\p{L}\p{N}\s]/gu, " ").split(/\s+/).filter((w) => w.length > 3 && !["sobre", "contra", "quando", "valores", "fixados", "porque", "para", "pelo", "pela", "como"].includes(w)).slice(0, 4).join(" e ");
+  }
   if (!termos) {
     const t = await chamarIA(env, SIS_TERMOS, pergunta, 200);
     termos = String(t.termos || "").slice(0, 200);
@@ -183,7 +187,7 @@ export async function telaJurisprudencia(env, url, usuario) {
   const cont = (k, v) => julgados.filter((j) => j[k] === v).length;
   const nA = cont("favor", "autor"), nR = cont("favor", "reu"), nP = cont("favor", "parcial");
   const tot = nA + nR + nP || 1;
-  const maioria = nA >= nR && nA >= nP ? "Maioria favoreceu o autor" : nR >= nP ? "Maioria favoreceu o réu" : "Maioria parcial";
+  const maioria = nA + nR + nP === 0 ? "Sem classificação (IA indisponível nesta pesquisa)" : nA >= nR && nA >= nP ? "Maioria favoreceu o autor" : nR >= nP ? "Maioria favoreceu o réu" : "Maioria parcial";
   const rec = { manteve: cont("recurso", "manteve"), reformou: cont("recurso", "reformou"), parcial: cont("recurso", "reforma_parcial") };
   const totRec = rec.manteve + rec.reformou + rec.parcial;
   const anos = {};
