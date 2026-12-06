@@ -1,6 +1,7 @@
 // Importação da planilha de processos exportada do Astrea (.xlsx), lida direto no servidor.
 import { normalizarNome } from "./clientes.js";
 import { ehPlataforma } from "./partes.js";
+import { novoNumeroCaso } from "./processos.js";
 
 const FACEBOOK = "FACEBOOK SERVIÇOS ONLINE DO BRASIL LTDA.";
 
@@ -127,8 +128,29 @@ export async function importarAstrea(db, linhas) {
 
   for (const r of linhas) {
     const n = soDig(r["Número"]);
-    if (r["Tipo"] === "Caso" || !n) { rel.ignorados.push(`Caso sem número: ${r["Título"] || r["Cliente"] || "?"}`); continue; }
-    if (n.length !== 20) { rel.ignorados.push(`Número inválido: ${r["Número"]} (${r["Cliente"] || ""})`); continue; }
+    if (r["Tipo"] === "Caso" || !n || n.length !== 20) {
+      // Caso extrajudicial (ou número fora do padrão CNJ): cadastrado como caso, com código interno.
+      const titulo = String(r["Título"] || r["Cliente"] || "Caso").trim();
+      const ja = await db.prepare("SELECT numero FROM processos WHERE tipo = 'caso' AND titulo = ?").bind(titulo).first();
+      if (ja) { rel.casosExistentes = (rel.casosExistentes || 0) + 1; continue; }
+      const { nome: cl, cpf: cpfC } = separarCpf(r["Cliente"]);
+      let cid = null;
+      if (cl && !ehPlataforma(cl)) {
+        const chave = normalizarNome(cl);
+        cid = mapaCli.get(chave);
+        if (!cid) { cid = (await db.prepare("INSERT INTO clientes (nome, nome_normalizado, cpf, observacoes) VALUES (?, ?, ?, 'Importado do Astrea.')").bind(cl.slice(0, 150), chave, cpfC).run()).meta.last_row_id; mapaCli.set(chave, cid); rel.clientes++; }
+      }
+      const c = await novoNumeroCaso(db);
+      const obs = [n && n.length !== 20 ? `Número informado no Astrea (fora do padrão CNJ, conferir): ${r["Número"]}` : null, r["Objeto"], r["Observações"]].filter(Boolean).join(" | ") || null;
+      const etq = String(r["Etiquetas"] || "").split(",").map((e) => e.trim()).filter(Boolean).map(etiquetaSistema);
+      etq.forEach((e) => novasEtq.add(e));
+      const criadoC = data(r["Data de Criação"]);
+      await db.prepare(`INSERT INTO processos (numero, numero_mascara, titulo, classe, tipo, cliente_id, cliente_origem, etiquetas, observacoes, responsavel, status, criado_em, criado_por)
+        VALUES (?, ?, ?, ?, 'caso', ?, 'manual', ?, ?, ?, 'ativo', COALESCE(?, datetime('now')), 'importação Astrea')`)
+        .bind(c.numero, c.mascara, titulo, r["Ação"] || "Caso extrajudicial", cid, JSON.stringify(etq), obs, resp(r["Responsável"]), criadoC ? `${criadoC} 12:00:00` : null).run();
+      rel.casos = (rel.casos || 0) + 1;
+      continue;
+    }
     if (vistos.has(n)) rel.mesclados++;
 
     // Cliente e parte contrária
@@ -201,7 +223,7 @@ export async function importarAstrea(db, linhas) {
   for (const e of novasEtq) await db.prepare("INSERT OR IGNORE INTO etiquetas (nome, cor) VALUES (?, 'padrao')").bind(e).run();
 
   // Vínculo mãe/filhotes: se o cliente tem um único processo de conhecimento, os incidentes dele são ligados a esse.
-  const { results: procs } = await db.prepare("SELECT numero, classe, cliente_id, principal FROM processos WHERE cliente_id IS NOT NULL").all();
+  const { results: procs } = await db.prepare("SELECT numero, classe, cliente_id, principal FROM processos WHERE cliente_id IS NOT NULL AND COALESCE(tipo,'processo') = 'processo'").all();
   const porCliente = {};
   for (const p of procs) (porCliente[p.cliente_id] ||= []).push(p);
   const upd = db.prepare("UPDATE processos SET principal = ?, vinculo_origem = 'automatico' WHERE numero = ? AND principal IS NULL");
