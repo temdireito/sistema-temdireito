@@ -16,7 +16,7 @@ import {
 } from "./pop.js";
 import { esc, pagina, paginaErro, paginaModal, redirecionar } from "./ui.js";
 import {
-  adicionarIncidente, aplicarEtiquetas, criarAtividade, criarHistorico, criarPasta, definirCliente, desvincular,
+  adicionarIncidente, aplicarEtiquetas, criarAtividade, criarHistorico, criarPasta, definirCliente, definirResponsavel, desvincular, vincularClientePorCampo,
   editarProcesso, encerrar, reabrir, salvarEtiquetas, soDigitos, telaProcesso, telaProcessos, vincularPrincipal,
 } from "./processos.js";
 import { criarCliente, editarCliente, nomeDoAutor, telaCliente, telaClientes, vincularAutomatico } from "./clientes.js";
@@ -502,12 +502,16 @@ export default {
       if (url.pathname === "/tarefas") return criarTarefa(env, usuario, form);
       const volta = String(form.get("volta") || "");
       const editor = EDITOR(usuario);
-      if ((m = url.pathname.match(/^\/processos\/(\d+)\/(editar|etiquetas|cliente|criar-cliente|vincular-principal|adicionar-incidente|desvincular|encerrar|reabrir|atividade|historico)$/))) {
+      if ((m = url.pathname.match(/^\/processos\/(\d+)\/(editar|etiquetas|cliente|responsavel|criar-cliente|vincular-principal|adicionar-incidente|desvincular|encerrar|reabrir|atividade|historico)$/))) {
         if (!editor) return paginaErro("Sem permissão.");
         const [, num, acao] = m;
         if (acao === "editar") await editarProcesso(env, num, form);
         if (acao === "etiquetas") await salvarEtiquetas(env, num, form);
-        if (acao === "cliente") await definirCliente(env, num, Number(form.get("cliente_id")));
+        if (acao === "cliente") {
+          if (form.get("cliente_id")) await definirCliente(env, num, Number(form.get("cliente_id")));
+          else await vincularClientePorCampo(env, num, form.get("cliente"));
+        }
+        if (acao === "responsavel") await definirResponsavel(env, num, String(form.get("responsavel") || ""));
         if (acao === "criar-cliente") {
           const p = await env.DB.prepare("SELECT polo_ativo FROM processos WHERE numero = ?").bind(num).first();
           const f = new FormData();

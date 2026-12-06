@@ -165,6 +165,9 @@ const FINAIS_PASTA = ["Protocolado", "Distribuída", "Realizada", "Realizado", "
 const ROTULO_QUADRO = { prazos: "PRAZO", iniciais: "INICIAL", audiencias: "AUDIÊNCIA", eventos: "EVENTO" };
 
 const CSS_PASTA = `
+.inline-edit{display:inline-block;margin-left:8px;font-size:13px}.inline-edit summary{cursor:pointer;color:var(--ocre);text-decoration:underline;display:inline}
+.inline-edit form{display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin-top:6px}.inline-edit input{min-width:280px;padding:5px 8px}
+
 .cab{background:#fff;border:1px solid var(--linha);border-radius:10px;padding:18px 20px;margin-bottom:16px;display:flex;gap:20px;align-items:flex-start;flex-wrap:wrap}
 .cab .info{flex:1;min-width:260px;font-size:14px;line-height:1.7}
 .cab .info b{color:var(--cinza);font-weight:400;display:inline-block;min-width:96px}
@@ -226,6 +229,7 @@ export async function telaProcesso(env, numero, usuarios, usuario, podeEditar, a
   const nomes = Object.fromEntries(usuarios.map((u) => [u.email, u.nome]));
   const cliente = p.cliente_id ? await env.DB.prepare("SELECT * FROM clientes WHERE id = ?").bind(p.cliente_id).first() : null;
   const sugerido = await clienteSugerido(env.DB, p);
+  const { results: clientesLista } = podeEditar ? await env.DB.prepare("SELECT id, nome FROM clientes ORDER BY nome").all() : { results: [] };
   const raiz = p.principal || p.numero;
   const { results: familia } = await env.DB.prepare(
     "SELECT * FROM processos WHERE principal = ? OR numero = ? ORDER BY numero = ? DESC, criado_em"
@@ -278,9 +282,17 @@ export async function telaProcesso(env, numero, usuarios, usuario, podeEditar, a
   const cabecalho = `<style>${CSS_PASTA}</style>
     <div class="cab"><div class="info">
       <div><b>Processo</b> ${esc(p.numero_mascara || mascara(p.numero))}${p.link_tribunal ? ` · <a href="${esc(p.link_tribunal)}" target="_blank" rel="noopener">abrir no tribunal</a>` : ""}</div>
-      <div><b>Cliente</b> ${cliente ? `<a href="/clientes/${cliente.id}">${esc(cliente.nome)}</a>` : '<span class="meta">não vinculado</span>'}</div>
+      <div><b>Cliente</b> ${cliente ? `<a href="/clientes/${cliente.id}">${esc(cliente.nome)}</a>` : '<span class="meta">não vinculado</span>'}
+        ${podeEditar ? `<details class="inline-edit"><summary>${cliente ? "trocar" : "vincular"}</summary>
+          <form method="post" action="/processos/${esc(p.numero)}/cliente">${oculto}${opcoesClientesDatalist(clientesLista)}
+            <input name="cliente" list="lista-clientes" required placeholder="Digite o nome: escolha da lista ou cadastre novo" value="${!cliente && p.polo_ativo ? esc(nomeDoAutor(p.polo_ativo)) : ""}">
+            <button class="ocre">Salvar</button>
+            <span class="meta">Se o nome não estiver cadastrado, o cliente é criado e vinculado.</span></form></details>` : ""}</div>
       <div><b>Status</b> ${p.status === "encerrado" ? `<span class="tag vermelha">encerrado</span> ${esc(formatarData(p.encerrado_em))}` : `Ativo${p.principal ? " · incidente" : ""}`}</div>
-      <div><b>Responsável</b> ${esc(nomes[p.responsavel] || "não definido")}</div>
+      <div><b>Responsável</b> ${podeEditar
+        ? `<form method="post" action="/processos/${esc(p.numero)}/responsavel" style="display:inline">${oculto}<select name="responsavel" onchange="this.form.submit()" style="padding:3px 6px">
+            <option value="">não definido</option>${usuarios.map((u) => `<option value="${esc(u.email)}" ${u.email === p.responsavel ? "selected" : ""}>${esc(u.nome)}</option>`).join("")}</select></form>`
+        : esc(nomes[p.responsavel] || "não definido")}</div>
       <div><b>Criado por</b> ${esc(criador)}</div>
       <div style="margin-top:6px">${tagsHtml(tags, cores)}</div>
     </div>${menuMais}</div>
@@ -515,6 +527,22 @@ export async function adicionarIncidente(env, principal, incidenteBruto) {
 
 export async function desvincular(env, numero) {
   await env.DB.prepare("UPDATE processos SET principal = NULL, vinculo_origem = NULL WHERE numero = ?").bind(numero).run();
+}
+
+// Aceita "Nome #id" da lista; se vier só o nome, usa o cadastro de mesmo nome ou cria um novo.
+export async function vincularClientePorCampo(env, numero, valor) {
+  let id = idDoCampoCliente(valor);
+  const nome = String(valor || "").replace(/#\d+\s*$/, "").trim();
+  if (!id && nome) {
+    const existe = await env.DB.prepare("SELECT id FROM clientes WHERE nome_normalizado = ?").bind(normalizarNome(nome)).first();
+    id = existe?.id || (await env.DB.prepare("INSERT INTO clientes (nome, nome_normalizado) VALUES (?, ?)").bind(nome.slice(0, 150), normalizarNome(nome)).run()).meta.last_row_id;
+  }
+  await definirCliente(env, numero, id);
+}
+
+export async function definirResponsavel(env, numero, email) {
+  const u = email ? await env.DB.prepare("SELECT email FROM usuarios WHERE email = ? AND ativo = 1").bind(email).first() : null;
+  await env.DB.prepare("UPDATE processos SET responsavel = ? WHERE numero = ?").bind(u?.email || null, numero).run();
 }
 
 export async function definirCliente(env, numero, clienteId) {
