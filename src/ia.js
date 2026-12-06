@@ -45,6 +45,8 @@ Responda SOMENTE com um objeto JSON válido, sem texto antes ou depois, com esta
 }`;
 
 export async function classificar(env, pub) {
+  const { results: etq } = await env.DB.prepare("SELECT nome FROM etiquetas ORDER BY nome").all();
+  const etiquetas = etq.length ? etq.map((e) => e.nome) : ETIQUETAS;
   if (!env.ANTHROPIC_API_KEY) throw new Error("Chave da API não configurada.");
   if (pub.sigiloso) {
     return {
@@ -61,7 +63,7 @@ export async function classificar(env, pub) {
 ${nomes.map((n) => `- ${n}`).join("\n")}
 
 Lista de etiquetas permitidas:
-${ETIQUETAS.map((e) => `- ${e}`).join("\n")}
+${etiquetas.map((e) => `- ${e}`).join("\n")}
 
 Dados da publicação:
 Tribunal: ${pub.tribunal || ""}
@@ -98,7 +100,7 @@ ${String(pub.texto || "").slice(0, 12000)}
 
   // Garante que a IA só usou nomes da lista.
   if (!nomes.includes(r.peca_sugerida)) r.peca_sugerida = "Análise do Dr. Diego (decisão não listada)";
-  r.etiquetas = (r.etiquetas || []).filter((e) => ETIQUETAS.includes(e));
+  r.etiquetas = (r.etiquetas || []).filter((e) => etiquetas.includes(e));
   return r;
 }
 

@@ -101,6 +101,11 @@ const ESQUEMA = [
     criado_em TEXT NOT NULL DEFAULT (datetime('now'))
   )`,
   `CREATE INDEX IF NOT EXISTS idx_hist_proc ON historicos(processo)`,
+  `CREATE TABLE IF NOT EXISTS etiquetas (
+    nome TEXT PRIMARY KEY,
+    cor TEXT NOT NULL DEFAULT 'padrao',   -- padrao | ocre | roxo | vermelha | azul
+    criada_em TEXT NOT NULL DEFAULT (datetime('now'))
+  )`,
   `CREATE TABLE IF NOT EXISTS feriados (
     data TEXT PRIMARY KEY,
     descricao TEXT NOT NULL
@@ -165,10 +170,19 @@ export async function garantirEsquema(db) {
   const insUsuario = db.prepare(
     "INSERT OR IGNORE INTO usuarios (email, nome, papel, le_publicacoes, valida_pecas) VALUES (?, ?, ?, ?, ?)"
   );
+  const insEtiqueta = db.prepare("INSERT OR IGNORE INTO etiquetas (nome, cor) VALUES (?, ?)");
+  const ETIQUETAS_INICIAIS = [
+    ["liminar deferida", "roxo"], ["liminar indeferida", "vermelha"], ["multa fixada", "ocre"],
+    ["multa majorada", "ocre"], ["sem multa", "vermelha"], ["conta recuperada", "ocre"],
+    ["conta hackeada", "padrao"], ["conta desativada", "padrao"], ["direito digital", "padrao"],
+    ["sentença", "padrao"], ["acórdão", "padrao"], ["cumprimento de sentença", "padrao"],
+    ["transferência / MLE / alvará", "azul"], ["audiência", "padrao"],
+  ];
   const insFeriado = db.prepare("INSERT OR IGNORE INTO feriados (data, descricao) VALUES (?, ?)");
   await db.batch([
     ...USUARIOS.map((u) => insUsuario.bind(...u)),
     ...FERIADOS.map((f) => insFeriado.bind(...f)),
+    ...ETIQUETAS_INICIAIS.map((e) => insEtiqueta.bind(...e)),
   ]);
   const colunasNovas = [
     "ALTER TABLE publicacoes ADD COLUMN partes TEXT",

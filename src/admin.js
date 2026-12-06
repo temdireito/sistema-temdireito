@@ -1,5 +1,6 @@
 // Administração: equipe, perfis e liberação do login na Cloudflare.
 import { esc } from "./ui.js";
+import { CORES_ETIQUETA, listarEtiquetas, normalizarEtiqueta } from "./processos.js";
 
 export const PERFIS = {
   admin: "Administrador",
@@ -45,6 +46,24 @@ export async function telaAdmin(env, msg = "") {
     )
     .join("");
 
+  const etiquetas = await listarEtiquetas(env.DB);
+  const usos = Object.fromEntries(
+    await Promise.all(etiquetas.map(async (e) => [e.nome, (await env.DB.prepare("SELECT COUNT(*) AS n FROM processos WHERE etiquetas LIKE ?").bind(`%"${e.nome}"%`).first())?.n || 0]))
+  );
+  const blocoEtiquetas = `<div class="painel"><h2>Etiquetas</h2><div class="sub">Crie, renomeie, mude a cor ou exclua. A IA passa a considerar as etiquetas novas</div>
+    ${etiquetas.map((e) => `<form class="linha" method="post" action="/admin/etiqueta" style="margin:0;padding:6px 0;border-bottom:1px solid #f0ece4">
+        <input type="hidden" name="original" value="${esc(e.nome)}">
+        <label style="flex:1">Nome<input name="nome" value="${esc(e.nome)}"></label>
+        <label>Cor<select name="cor">${Object.entries(CORES_ETIQUETA).map(([k, v]) => `<option value="${k}" ${k === e.cor ? "selected" : ""}>${v}</option>`).join("")}</select></label>
+        <span class="meta" style="align-self:center">${usos[e.nome]} processo(s)</span>
+        <button class="claro" name="acao" value="salvar">Salvar</button>
+        <button class="claro" name="acao" value="excluir" style="color:var(--alerta)">Excluir</button>
+      </form>`).join("")}
+    <form class="linha" method="post" action="/admin/etiqueta">
+      <label style="flex:1">Nova etiqueta<input name="nome" required></label>
+      <label>Cor<select name="cor">${Object.entries(CORES_ETIQUETA).map(([k, v]) => `<option value="${k}">${v}</option>`).join("")}</select></label>
+      <button class="ocre" name="acao" value="criar">Criar</button>
+    </form></div>`;
   return `${msg ? `<div class="aviso">${esc(msg)}</div>` : ""}
     <div class="painel"><h2>Equipe</h2><div class="sub">Perfil, permissões e situação de cada colaborador</div>
       <table>${linhas}</table></div>
@@ -69,7 +88,8 @@ export async function telaAdmin(env, msg = "") {
           }</div></div>
         ${auto ? `<form method="post" action="/admin/sincronizar"><button class="claro">Sincronizar lista da Cloudflare agora</button></form>` : ""}
       </div>
-    </div>`;
+    </div>
+    ${blocoEtiquetas}`;
 }
 
 export async function salvarUsuario(env, form, eu) {
@@ -119,4 +139,37 @@ export async function sincronizarCloudflare(env) {
   } catch (e) {
     return `Salvo no sistema, mas não foi possível falar com a Cloudflare (${e.message}). Inclua o e-mail manualmente.`;
   }
+}
+
+export async function salvarEtiquetaAdmin(env, form) {
+  const acao = String(form.get("acao") || "");
+  const nome = normalizarEtiqueta(form.get("nome"));
+  const original = normalizarEtiqueta(form.get("original"));
+  const cor = CORES_ETIQUETA[form.get("cor")] ? String(form.get("cor")) : "padrao";
+  if (acao === "criar") {
+    if (!nome) return "Informe o nome da etiqueta.";
+    await env.DB.prepare("INSERT OR IGNORE INTO etiquetas (nome, cor) VALUES (?, ?)").bind(nome, cor).run();
+    return `Etiqueta "${nome}" criada.`;
+  }
+  if (!original) return "Etiqueta não encontrada.";
+  const { results } = await env.DB.prepare("SELECT numero, etiquetas FROM processos WHERE etiquetas LIKE ?").bind(`%"${original}"%`).all();
+  const trocar = (fn) =>
+    results.map((p) => {
+      const lista = JSON.parse(p.etiquetas || "[]");
+      return env.DB.prepare("UPDATE processos SET etiquetas = ? WHERE numero = ?").bind(JSON.stringify([...new Set(fn(lista))]), p.numero);
+    });
+  if (acao === "excluir") {
+    await env.DB.batch([env.DB.prepare("DELETE FROM etiquetas WHERE nome = ?").bind(original), ...trocar((l) => l.filter((e) => e !== original))]);
+    return `Etiqueta "${original}" excluída e retirada de ${results.length} processo(s).`;
+  }
+  if (!nome) return "Informe o nome da etiqueta.";
+  if (nome !== original) {
+    await env.DB.batch([
+      env.DB.prepare("INSERT OR IGNORE INTO etiquetas (nome, cor) VALUES (?, ?)").bind(nome, cor),
+      env.DB.prepare("DELETE FROM etiquetas WHERE nome = ?").bind(original),
+      ...trocar((l) => l.map((e) => (e === original ? nome : e))),
+    ]);
+  }
+  await env.DB.prepare("UPDATE etiquetas SET cor = ? WHERE nome = ?").bind(cor, nome).run();
+  return `Etiqueta "${nome}" salva.`;
 }

@@ -19,7 +19,7 @@ import {
 } from "./processos.js";
 import { criarCliente, editarCliente, nomeDoAutor, telaCliente, telaClientes, vincularAutomatico } from "./clientes.js";
 import { telaAgenda } from "./agenda.js";
-import { salvarUsuario, sincronizarCloudflare, telaAdmin } from "./admin.js";
+import { salvarEtiquetaAdmin, salvarUsuario, sincronizarCloudflare, telaAdmin } from "./admin.js";
 
 const PODE_LER = (u) => u.le_publicacoes === 1 || u.papel === "admin";
 const ADMIN = (u) => u.papel === "admin";
@@ -463,9 +463,12 @@ export default {
       if (usuario.papel === "leitura") return paginaErro("Seu perfil é somente leitura.");
       const form = await request.formData();
       let m;
-      if (url.pathname === "/admin/usuario" || url.pathname === "/admin/sincronizar") {
+      if (["/admin/usuario", "/admin/sincronizar", "/admin/etiqueta"].includes(url.pathname)) {
         if (!ADMIN(usuario)) return paginaErro("Somente administradores.");
-        const msg = url.pathname === "/admin/usuario" ? await salvarUsuario(env, form, usuario) : await sincronizarCloudflare(env);
+        const msg =
+          url.pathname === "/admin/usuario" ? await salvarUsuario(env, form, usuario)
+          : url.pathname === "/admin/etiqueta" ? await salvarEtiquetaAdmin(env, form)
+          : await sincronizarCloudflare(env);
         return redirecionar(`/admin?msg=${encodeURIComponent(msg)}`);
       }
       if ((m = url.pathname.match(/^\/publicacoes\/([^/]+)\/confirmar$/))) return confirmarPublicacao(env, usuario, m[1], form);

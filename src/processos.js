@@ -3,20 +3,17 @@ import { esc } from "./ui.js";
 import { formatarData } from "./pop.js";
 import { clienteSugerido, idDoCampoCliente, nomeDoAutor, normalizarNome, opcoesClientesDatalist } from "./clientes.js";
 
-export const ETIQUETAS_PROCESSO = [
-  "liminar deferida",
-  "liminar indeferida",
-  "multa fixada",
-  "multa majorada",
-  "sem multa",
-  "conta recuperada",
-  "conta hackeada",
-  "conta desativada",
-  "direito digital",
-  "sentença",
-  "acórdão",
-  "cumprimento de sentença",
-];
+export const CORES_ETIQUETA = { padrao: "Bege", ocre: "Ocre", roxo: "Roxo", vermelha: "Vermelho", azul: "Azul" };
+
+// Etiquetas vêm do banco: as iniciais e as criadas pelo escritório.
+export async function listarEtiquetas(db) {
+  const { results } = await db.prepare("SELECT nome, cor FROM etiquetas ORDER BY nome").all();
+  return results;
+}
+
+export function normalizarEtiqueta(v) {
+  return String(v || "").trim().toLowerCase().replace(/\s+/g, " ").slice(0, 40);
+}
 
 export const MOTIVOS_ENCERRAMENTO = [
   "Acordo cumprido",
@@ -28,17 +25,14 @@ export const MOTIVOS_ENCERRAMENTO = [
   "Outro",
 ];
 
-const COR = {
-  "liminar deferida": "roxo",
-  "liminar indeferida": "vermelha",
-  "multa fixada": "ocre",
-  "multa majorada": "ocre",
-  "sem multa": "vermelha",
-  "conta recuperada": "ocre",
-};
+export function tagsHtml(lista, cores = {}) {
+  return (lista || [])
+    .map((e) => `<span class="tag ${cores[e] && cores[e] !== "padrao" ? (cores[e] === "azul" ? "" : cores[e]) : ""}" ${cores[e] === "azul" ? 'style="background:var(--azul);color:#fff"' : ""}>${esc(e)}</span>`)
+    .join("");
+}
 
-export function tagsHtml(lista) {
-  return (lista || []).map((e) => `<span class="tag ${COR[e] || ""}">${esc(e)}</span>`).join("");
+export function mapaCores(etiquetas) {
+  return Object.fromEntries(etiquetas.map((e) => [e.nome, e.cor]));
 }
 
 export async function aplicarEtiquetas(db, numero, novas) {
@@ -46,7 +40,8 @@ export async function aplicarEtiquetas(db, numero, novas) {
   const p = await db.prepare("SELECT etiquetas FROM processos WHERE numero = ?").bind(numero).first();
   if (!p) return;
   const atuais = JSON.parse(p.etiquetas || "[]");
-  const uniao = [...new Set([...atuais, ...novas.filter((e) => ETIQUETAS_PROCESSO.includes(e))])];
+  const validas = new Set((await listarEtiquetas(db)).map((e) => e.nome));
+  const uniao = [...new Set([...atuais, ...novas.filter((e) => validas.has(e))])];
   if (uniao.length !== atuais.length) {
     await db.prepare("UPDATE processos SET etiquetas = ? WHERE numero = ?").bind(JSON.stringify(uniao), numero).run();
   }
@@ -93,13 +88,15 @@ export async function telaProcessos(env, url) {
     "SELECT SUM(status='ativo') AS ativos, SUM(status='encerrado') AS encerrados, COUNT(*) AS todos FROM processos"
   ).first();
 
+  const etiquetasBanco = await listarEtiquetas(env.DB);
+  const cores = mapaCores(etiquetasBanco);
   const linhas = results
     .map((p) => {
       const tags = JSON.parse(p.etiquetas || "[]");
       return `<tr>
         <td><a href="/processos/${esc(p.numero)}"><strong>${esc(p.titulo || "Partes não identificadas")}</strong></a><br>
           <span class="meta">${esc(p.numero_mascara || mascara(p.numero))}${p.principal ? ` · incidente de <a href="/processos/${esc(p.principal)}">${esc(mascara(p.principal))}</a>` : ""}</span>
-          <div>${tagsHtml(tags)}${p.status === "encerrado" ? '<span class="tag vermelha">encerrado</span>' : ""}</div></td>
+          <div>${tagsHtml(tags, cores)}${p.status === "encerrado" ? '<span class="tag vermelha">encerrado</span>' : ""}</div></td>
         <td>${p.cliente_nome ? `<a href="/clientes/${p.cliente_id}">${esc(p.cliente_nome)}</a>` : '<span class="meta">sem cliente</span>'}</td>
         <td>${esc(p.classe || "")}<br><span class="meta">${esc(p.tribunal || "")} · ${esc(p.orgao || "")}</span></td>
         <td class="n">${p.incidentes || 0}</td>
@@ -108,8 +105,8 @@ export async function telaProcessos(env, url) {
     .join("");
 
   const q = (extra) => `/processos?${new URLSearchParams({ status, ...(etiqueta ? { etiqueta } : {}), ...extra })}`;
-  const filtrosEtiqueta = ETIQUETAS_PROCESSO.map(
-    (e) => `<a href="${q({ etiqueta: e })}" class="${etiqueta === e ? "ativo" : ""}">${esc(e)}</a>`
+  const filtrosEtiqueta = etiquetasBanco.map(({ nome: e }) =>
+    `<a href="${q({ etiqueta: e })}" class="${etiqueta === e ? "ativo" : ""}">${esc(e)}</a>`
   ).join("");
 
   return `<form method="get" class="linha" style="margin:0 0 14px">
@@ -254,6 +251,8 @@ export async function telaProcesso(env, numero, usuarios, usuario, podeEditar, a
 
   const hoje = new Date(Date.now() - 3 * 3600_000).toISOString().slice(0, 10);
   const tags = JSON.parse(p.etiquetas || "[]");
+  const etiquetasBanco = await listarEtiquetas(env.DB);
+  const cores = mapaCores(etiquetasBanco);
   const volta = `/processos/${p.numero}?aba=${aba}`;
   const oculto = `<input type="hidden" name="volta" value="${esc(volta)}">`;
   const abertas = tarefas.filter((t) => !FINAIS_PASTA.includes(t.coluna));
@@ -283,7 +282,7 @@ export async function telaProcesso(env, numero, usuarios, usuario, podeEditar, a
       <div><b>Status</b> ${p.status === "encerrado" ? `<span class="tag vermelha">encerrado</span> ${esc(formatarData(p.encerrado_em))}` : `Ativo${p.principal ? " · incidente" : ""}`}</div>
       <div><b>Responsável</b> ${esc(nomes[p.responsavel] || "não definido")}</div>
       <div><b>Criado por</b> ${esc(criador)}</div>
-      <div style="margin-top:6px">${tagsHtml(tags)}</div>
+      <div style="margin-top:6px">${tagsHtml(tags, cores)}</div>
     </div>${menuMais}</div>
     ${!cliente && sugerido && podeEditar ? `<div class="aviso">Cliente provável: <strong>${esc(sugerido.nome)}</strong> (mesmo nome do autor).
         <form method="post" action="/processos/${esc(p.numero)}/cliente" style="display:inline;margin-left:8px">${oculto}
@@ -372,7 +371,7 @@ export async function telaProcesso(env, numero, usuarios, usuario, podeEditar, a
     conteudo = `<div class="painel"><h2>Histórico completo</h2><div class="sub">Publicações, movimentações da equipe, atendimentos, documentos e registros manuais</div>
       ${renderHist(historicoItens) || '<p class="vazio">Sem histórico.</p>'}</div>`;
   } else if (aba === "dados" && podeEditar) {
-    conteudo = await abaDados(env, p, cliente, usuarios, tags, oculto);
+    conteudo = await abaDados(env, p, cliente, usuarios, tags, oculto, etiquetasBanco);
   } else {
     conteudo = `<div class="grade">
       <div>
@@ -405,7 +404,7 @@ export async function telaProcesso(env, numero, usuarios, usuario, podeEditar, a
   return { titulo: p.titulo || p.numero_mascara || mascara(p.numero), corpo: cabecalho + conteudo };
 }
 
-async function abaDados(env, p, cliente, usuarios, tags, oculto) {
+async function abaDados(env, p, cliente, usuarios, tags, oculto, etiquetasBanco) {
   const { results: clientes } = await env.DB.prepare("SELECT id, nome FROM clientes ORDER BY nome").all();
   return `<div class="grade"><div>
     <div class="painel"><h2>Dados do processo</h2><div class="sub">Informações da pasta</div>
@@ -425,9 +424,10 @@ async function abaDados(env, p, cliente, usuarios, tags, oculto) {
         <label style="flex:1 1 100%">Observações<input name="observacoes" value="${esc(p.observacoes || "")}"></label>
         <button>Salvar dados</button>
       </form></div>
-    <div class="painel"><h2>Etiquetas</h2><div class="sub">A IA adiciona as que identifica; aqui você corrige</div>
+    <div class="painel"><h2>Etiquetas</h2><div class="sub">A IA adiciona as que identifica; aqui você corrige ou cria novas</div>
       <form class="linha" method="post" action="/processos/${esc(p.numero)}/etiquetas">${oculto}
-        ${ETIQUETAS_PROCESSO.map((e) => `<label style="flex-direction:row;align-items:center;gap:4px;color:var(--azul)"><input type="checkbox" name="e" value="${esc(e)}" ${tags.includes(e) ? "checked" : ""}>${esc(e)}</label>`).join("")}
+        ${etiquetasBanco.map(({ nome: e }) => `<label style="flex-direction:row;align-items:center;gap:4px;color:var(--azul)"><input type="checkbox" name="e" value="${esc(e)}" ${tags.includes(e) ? "checked" : ""}>${esc(e)}</label>`).join("")}
+        <label style="flex:1 1 100%">Nova etiqueta (separe várias por vírgula)<input name="novas" placeholder="Ex.: tutela recursal, perícia, acordo em negociação"></label>
         <button class="claro">Atualizar etiquetas</button>
       </form></div>
   </div><div>
@@ -533,6 +533,11 @@ export async function reabrir(env, numero) {
 }
 
 export async function salvarEtiquetas(env, numero, form) {
-  const lista = form.getAll("e").map(String).filter((e) => ETIQUETAS_PROCESSO.includes(e));
+  const novas = String(form.get("novas") || "").split(",").map(normalizarEtiqueta).filter(Boolean);
+  if (novas.length) {
+    await env.DB.batch(novas.map((n) => env.DB.prepare("INSERT OR IGNORE INTO etiquetas (nome) VALUES (?)").bind(n)));
+  }
+  const validas = new Set((await listarEtiquetas(env.DB)).map((e) => e.nome));
+  const lista = [...new Set([...form.getAll("e").map(String), ...novas])].filter((e) => validas.has(e));
   await env.DB.prepare("UPDATE processos SET etiquetas = ? WHERE numero = ?").bind(JSON.stringify(lista), numero).run();
 }
