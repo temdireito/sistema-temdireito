@@ -4,7 +4,7 @@
 import { carregarFeriados, proximoDiaUtil } from "./pop.js";
 import { registrarEvento } from "./db.js";
 
-export const PADRAO = { impulso_ativo: "1", impulso_dias: "30", impulso_limite: "10" };
+export const PADRAO = { impulso_ativo: "1", impulso_dias: "30", impulso_limite: "15" };
 
 export async function lerConfig(db) {
   const { results } = await db.prepare("SELECT chave, valor FROM config").all();
