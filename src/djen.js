@@ -109,7 +109,7 @@ export async function capturarDjen(env, diasParaTras = 4) {
       ins.bind(
         String(item.id),
         disp,
-        disp ? proximoDiaUtil(disp, feriados) : null,
+        disp ? proximoDiaUtil(disp, feriados, false) : null,
         item.siglaTribunal || null,
         item.numero_processo || null,
         item.numeroprocessocommascara || null,

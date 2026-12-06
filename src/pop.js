@@ -89,33 +89,35 @@ export async function carregarFeriados(db) {
   return new Set(results.map((r) => r.data));
 }
 
-export function ehDiaUtil(d, feriados) {
+// recesso = true: conta como prazo legal (recesso de 20/12 a 20/01 suspende).
+// recesso = false: prazos internos do escritório (o recesso não suspende; só fins de semana e feriados).
+export function ehDiaUtil(d, feriados, recesso = true) {
   const sem = d.getUTCDay();
   if (sem === 0 || sem === 6) return false;
   if (feriados.has(iso(d))) return false;
-  if (emRecesso(d)) return false;
+  if (recesso && emRecesso(d)) return false;
   return true;
 }
 
-export function proximoDiaUtil(dataIso, feriados) {
+export function proximoDiaUtil(dataIso, feriados, recesso = true) {
   const d = new Date(dataIso + "T12:00:00Z");
   do {
     d.setUTCDate(d.getUTCDate() + 1);
-  } while (!ehDiaUtil(d, feriados));
+  } while (!ehDiaUtil(d, feriados, recesso));
   return iso(d);
 }
 
-export function diaUtilAnterior(dataIso, feriados) {
+export function diaUtilAnterior(dataIso, feriados, recesso = true) {
   const d = new Date(dataIso + "T12:00:00Z");
   do {
     d.setUTCDate(d.getUTCDate() - 1);
-  } while (!ehDiaUtil(d, feriados));
+  } while (!ehDiaUtil(d, feriados, recesso));
   return iso(d);
 }
 
 // Regra do escritório: todo prazo é protocolado até o dia útil anterior ao prazo legal.
 export function dataProtocolo(prazoLegal, feriados) {
-  return prazoLegal ? diaUtilAnterior(prazoLegal, feriados) : null;
+  return prazoLegal ? diaUtilAnterior(prazoLegal, feriados, false) : null;
 }
 
 // Prazo interno final: o menor entre o interno informado (ou do POP) e o dia útil anterior ao legal.
@@ -125,6 +127,13 @@ export function ajustarPrazoInterno(prazoInterno, prazoLegal, feriados) {
   return !prazoInterno || prazoInterno > limite ? limite : prazoInterno;
 }
 
+// Regra do escritório: manifestação interna em até 1/3 do prazo legal, arredondado para cima
+// (15 dias → 5; 5 dias → 2), contado em dias úteis a partir do dia seguinte à publicação.
+export function diasInternosDoLegal(diasLegais) {
+  const n = Number(diasLegais);
+  return n > 0 ? Math.max(1, Math.ceil(n / 3)) : null;
+}
+
 // Workflow do prazo: segue as colunas na ordem, sem pular etapas para frente.
 export function podeIrPara(quadroChave, origem, destino) {
   if (quadroChave !== "prazos") return true;
@@ -132,12 +141,12 @@ export function podeIrPara(quadroChave, origem, destino) {
   return cols.indexOf(destino) <= cols.indexOf(origem) + 1;
 }
 
-export function somarDiasUteis(dataIso, n, feriados) {
+export function somarDiasUteis(dataIso, n, feriados, recesso = true) {
   const d = new Date(dataIso + "T12:00:00Z");
   let contados = 0;
   while (contados < n) {
     d.setUTCDate(d.getUTCDate() + 1);
-    if (ehDiaUtil(d, feriados)) contados++;
+    if (ehDiaUtil(d, feriados, recesso)) contados++;
   }
   return iso(d);
 }

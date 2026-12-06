@@ -1,7 +1,7 @@
 // Publicações: lista com indicadores e filtros, e página de tratamento no padrão do Astrea.
 // Fluxo: abrir a publicação → adicionar tratamentos (prazos, audiências, tarefas, eventos, histórico) → Concluir.
 import { esc } from "./ui.js";
-import { QUADROS, ROTULO_QUADRO, ajustarPrazoInterno, carregarFeriados, diaUtilAnterior, formatarData, listarPecas, proximoDiaUtil, regraDaPeca, somarDiasUteis, SEM_PROVIDENCIA, VERIFICAR_SIGILOSO } from "./pop.js";
+import { QUADROS, ROTULO_QUADRO, ajustarPrazoInterno, diasInternosDoLegal, carregarFeriados, diaUtilAnterior, formatarData, listarPecas, proximoDiaUtil, regraDaPeca, somarDiasUteis, SEM_PROVIDENCIA, VERIFICAR_SIGILOSO } from "./pop.js";
 import { registrarEvento } from "./db.js";
 import { aplicarRotinaCalculo } from "./tarefas.js";
 import { tagsHtml, mapaCores, listarEtiquetas } from "./processos.js";
@@ -160,7 +160,7 @@ export async function telaPublicacao(env, usuario, id, usuarios, podeLer, novo) 
   const sugerida = ia?.peca_sugerida && ia.peca_sugerida !== SEM_PROVIDENCIA ? ia.peca_sugerida : "";
   const regraSug = regraDaPeca(sugerida, pecas);
   const feriados = await carregarFeriados(db);
-  const prazoSug = regraSug?.dias && p.data_publicacao ? somarDiasUteis(p.data_publicacao, regraSug.dias, feriados) : "";
+  const prazoSug = regraSug?.dias && p.data_publicacao ? somarDiasUteis(p.data_publicacao, regraSug.dias, feriados, false) : "";
   const respPadrao = (() => { const l = String(regraSug?.responsavel || "").split(",").filter((e) => e && e !== "leitor" && nomes[e]); return l[0] || usuario.email; })();
   const optU = (sel) => usuarios.map((u) => `<option value="${esc(u.email)}" ${u.email === sel ? "selected" : ""}>${esc(u.nome)}</option>`).join("");
   const dl = `<datalist id="lista-pecas">${pecas.map((x) => `<option value="${esc(x.nome)}"></option>`).join("")}</datalist>`;
@@ -187,12 +187,13 @@ export async function telaPublicacao(env, usuario, id, usuarios, podeLer, novo) 
       <div class="ftrat">
         ${tipo === "kit" ? "" : `<label style="flex:1 1 280px">${tipo === "prazo" ? "Peça / providência" : "Descrição"}<input name="peca" ${tipo === "prazo" ? 'list="lista-pecas"' : ""} required value="${tipo === "prazo" ? esc(sugerida) : tipo === "audiencia" ? "Audiência" : ""}"></label>
         <label>Responsável<select name="responsavel">${optU(tipo === "prazo" ? respPadrao : usuario.email)}</select></label>`}
-        ${tipo === "prazo" ? `<label>Prazo legal (fatal)<input type="date" name="prazo_legal"></label><label>Protocolar até (sugerido)<input type="date" name="data" value="${esc(prazoSug)}"></label>` : ""}
+        ${tipo === "prazo" ? `<label title="Ex.: 15 para contestação/apelação, 5 para embargos de declaração">Prazo legal em dias úteis<input type="number" min="1" max="120" name="dias_legais" style="width:110px" placeholder="ex.: 15"></label>
+          <label>ou data fatal<input type="date" name="prazo_legal"></label><label>Protocolar até (sugerido)<input type="date" name="data" value="${esc(prazoSug)}"></label>` : ""}
         ${tipo === "audiencia" || tipo === "kit" ? `<label>Data da audiência<input type="date" name="data" required></label><label>Hora<input type="time" name="hora"></label>` : ""}
         ${tipo === "tarefa" || tipo === "evento" ? `<label>Data<input type="date" name="data" required></label><label>Hora<input type="time" name="hora"></label>` : ""}
         ${tipo === "kit" ? "" : '<label style="flex:1 1 100%">Observações<input name="observacoes"></label>'}
         <button class="ocre">Adicionar</button> <a href="/publicacoes/${esc(id)}">Cancelar</a></div>
-      ${tipo === "prazo" && regraSug ? `<div class="meta">POP: ${esc(regraSug.nome)} · ${regraSug.dias ? `D+${regraSug.dias} úteis` : "sem prazo automático"}${regraSug.validacao ? " · valida Dr. Diego" : ""}. Com prazo legal, o protocolo fica no dia útil anterior.</div>` : ""}
+      ${tipo === "prazo" && regraSug ? `<div class="meta">POP: ${esc(regraSug.nome)} · ${regraSug.dias ? `D+${regraSug.dias} úteis` : "sem prazo automático"}${regraSug.validacao ? " · valida Dr. Diego" : ""}. Regra interna: manifestação em até 1/3 do prazo legal (15 dias → 5; 5 dias → 2), contado do dia seguinte à publicação, sem suspensão no recesso, e nunca depois do dia útil anterior ao fatal.</div>` : ""}
     </form>`;
   };
 
@@ -278,7 +279,7 @@ export async function adicionarTratamento(env, usuario, id, form, criarHistorico
     if (quadro === "prazos") await aplicarRotinaCalculo(db, r.meta.last_row_id, usuario.email);
   };
   // Prazo: POP, dia útil anterior ao fatal e vínculo com a audiência já lançada nesta publicação.
-  const prazo = async (peca, resp, legalIn, internoIn, obs) => {
+  const prazo = async (peca, resp, legalIn, internoIn, obs, diasLegais = null) => {
     let regra = regraDaPeca(peca, pecas);
     if (!regra && peca !== VERIFICAR_SIGILOSO) {
       await db.prepare("INSERT OR IGNORE INTO pecas (nome, responsavel, dias, validacao, pendente, criado_por) VALUES (?, 'leitor', NULL, 1, 1, ?)").bind(peca.slice(0, 120), usuario.email).run();
@@ -299,7 +300,8 @@ export async function adicionarTratamento(env, usuario, id, form, criarHistorico
 
   if (tipo === "prazo") {
     if (!s("peca")) return "Informe a peça.";
-    return prazo(s("peca"), s("responsavel") || usuario.email, /^\d{4}-\d{2}-\d{2}$/.test(s("prazo_legal")) ? s("prazo_legal") : null, data, s("observacoes"));
+    const diasL = /^\d{1,3}$/.test(s("dias_legais")) ? Number(s("dias_legais")) : null;
+    return prazo(s("peca"), s("responsavel") || usuario.email, /^\d{4}-\d{2}-\d{2}$/.test(s("prazo_legal")) ? s("prazo_legal") : null, data, s("observacoes"), diasL);
   }
   if (tipo === "audiencia" || tipo === "tarefa" || tipo === "evento") {
     if (!s("peca") || !data) return "Informe a descrição e a data.";
@@ -311,7 +313,7 @@ export async function adicionarTratamento(env, usuario, id, form, criarHistorico
     if (!limite) return "Informe a data-limite fixada pelo juiz para o réu cumprir.";
     const e1 = await prazo("Protocolo Liminar (envio da decisão à Dra. Vanessa)", usuario.email, null, null, "Enviar a decisão liminar à Dra. Vanessa");
     const e2 = await prazo("Cumprimento Provisório", s("resp_cumprimento") || usuario.email, null, null, null);
-    await criar("prazos", "Manifestação sobre o cumprimento da liminar", s("resp_manifestacao") || usuario.email, proximoDiaUtil(limite, feriados), null, null,
+    await criar("prazos", "Manifestação sobre o cumprimento da liminar", s("resp_manifestacao") || usuario.email, proximoDiaUtil(limite, feriados, false), null, null,
       `Prazo do réu para cumprir a obrigação de fazer terminou em ${formatarData(limite)}: informar cumprimento ou descumprimento.`, false);
     if (pub.processo) {
       const pr = await db.prepare("SELECT etiquetas FROM processos WHERE numero = ?").bind(pub.processo).first();
@@ -326,7 +328,7 @@ export async function adicionarTratamento(env, usuario, id, form, criarHistorico
     if (!data) return "Informe a data da audiência.";
     const resp = (nome) => { const r = regraDaPeca(nome, pecas); const l = String(r?.responsavel || "").split(",").filter((e) => e && e !== "leitor"); return l[0] || usuario.email; };
     await criar("audiencias", "Audiência", usuario.email, data, null, hora, null);
-    await criar("tarefas", "Orientar cliente sobre a audiência / contratar advogado correspondente", usuario.email, diaUtilAnterior(data, feriados), null, null, null);
+    await criar("tarefas", "Orientar cliente sobre a audiência / contratar advogado correspondente", usuario.email, diaUtilAnterior(data, feriados, false), null, null, null);
     const e1 = await prazo("Cancelamento de audiência JEC", resp("Cancelamento de audiência JEC"), data, null, null);
     const e2 = await prazo("Réplica JEC (1 dia útil antes da audiência)", resp("Réplica JEC (1 dia útil antes da audiência)"), data, null, null);
     return e1 || e2;

@@ -199,7 +199,7 @@ async function telaPublicacoes(env, usuario, url) {
       const lista = fixos(regra).map((e) => (e === "leitor" ? usuario.email : e)).filter((e) => nomesU[e]);
       const responsavelPadrao = lista.length ? [...lista].sort((a, b) => (carga[a] || 0) - (carga[b] || 0))[0] : usuario.email;
       const dicaFixos = lista.length ? `Fixo(s) no POP: ${lista.map((e) => `${esc(nomesU[e])} (${carga[e] || 0} abertos)`).join(", ")}. Pode trocar para adequar a pauta.` : "";
-      const prazoPadrao = regra && regra.dias && p.data_publicacao ? somarDiasUteis(p.data_publicacao, regra.dias, feriados) : "";
+      const prazoPadrao = regra && regra.dias && p.data_publicacao ? somarDiasUteis(p.data_publicacao, regra.dias, feriados, false) : "";
       const etiquetas = (ia?.etiquetas || []).map((e) => `<span class="tag">${esc(e)}</span>`).join("");
       const statusTag =
         p.status === "confirmada"
@@ -315,7 +315,7 @@ async function confirmarPublicacao(env, usuario, id, form) {
     l.regra = regra;
     // Providência vinculada à audiência (ex.: réplica JEC 1 dia útil antes): o fatal é a data da audiência.
     if (!l.legal && audiencia && /antes da audi[eê]ncia|cancelamento de audi[eê]ncia/i.test(l.peca)) l.legal = audiencia.interno;
-    if (!l.interno && regra?.dias && pub.data_publicacao) l.interno = somarDiasUteis(pub.data_publicacao, regra.dias, feriados);
+    if (!l.interno && regra?.dias && pub.data_publicacao) l.interno = somarDiasUteis(pub.data_publicacao, regra.dias, feriados, false);
     l.interno = ajustarPrazoInterno(l.interno, l.legal, feriados);
     if (!l.interno) erros.push(`"${l.peca}": informe o prazo legal ou a data de protocolo (sem prazo automático no POP).`);
   }
@@ -338,8 +338,8 @@ async function confirmarPublicacao(env, usuario, id, form) {
   return redirecionar("/publicacoes");
 }
 
-const diaUtilAnteriorDe = (d, f) => diaUtilAnterior(d, f);
-const proximoUtil = (f) => proximoDiaUtil(hojeSP(), f);
+const diaUtilAnteriorDe = (d, f) => diaUtilAnterior(d, f, false);
+const proximoUtil = (f) => proximoDiaUtil(hojeSP(), f, false);
 
 async function marcarSemProvidencia(env, usuario, id) {
   if (!PODE_LER(usuario)) return paginaErro("Somente quem lê as publicações pode marcar.");
