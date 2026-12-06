@@ -315,10 +315,64 @@ async function visaoGeral(env, url, usuarios, hoje) {
           <td style="${a ? "color:var(--alerta);font-weight:600" : "color:#2E7D4F"}">${a ? `${a} ${a === 1 ? "dia" : "dias"} de atraso${fatal ? " · após o fatal" : ""}` : "no prazo"}</td></tr>`; }).join("") || '<tr><td colspan="7">Nada concluído.</td></tr>'}
       </table></div>`;
   }
-  const c9 = cartao("Produtividade diária da equipe", "Atividades concluídas por colaborador no dia em que foram de fato concluídas. Em vermelho, as concluídas depois da data prevista. Clique no número para ver o detalhe.",
+  const c9 = cartao("Conclusões por dia (protocolos e tarefas)", "Atividades concluídas no dia em que foram de fato concluídas, contadas para o responsável. Em vermelho, as concluídas depois da data prevista. Clique no número para ver o detalhe.",
     formFiltros(url, ["prod_p", "det_resp", "det_dia"], seletor("prod_p", [[7, "Últimos 7 dias"], [14, "Últimos 14 dias"], [30, "Últimos 30 dias"]], pp)) + comparar + grafProd + tabelaProd + detalhe, "produtividade");
 
-  return `${c9}<div style="height:18px"></div><div class="ind-grade">${c1}${c2}</div><div style="height:18px"></div>${c3}<div style="height:18px"></div>
+  // 10. Entregas para revisão: produção de quem elabora a peça (o protocolo é feito por outra pessoa).
+  const ep = num(g("ent_p", 14), 60) || 14;
+  const diasE = diasEntre(somaDias(hoje, -(ep - 1)), hoje).reverse();
+  const { results: evE } = await db.prepare(
+    `SELECT e.tarefa_id, e.acao, e.de, e.para, e.usuario, e.em, date(e.em, '-3 hours') d, t.responsavel, t.prazo_interno, t.peca, t.titulo, t.processo, t.id
+     FROM eventos e JOIN tarefas t ON t.id = e.tarefa_id
+     WHERE t.quadro = 'prazos' AND ((e.acao = 'moveu' AND e.para = 'Revisão') OR (e.de = 'Revisão' AND e.para IN ('A fazer','Em andamento')))
+     ORDER BY e.tarefa_id, e.id`).all();
+  const entregas = [];
+  const contador = {};
+  for (const e of evE) {
+    if (e.para === "Revisão") {
+      contador[e.tarefa_id] = (contador[e.tarefa_id] || 0) + 1;
+      entregas.push({ ...e, tipo: "entrega", n: contador[e.tarefa_id], atrasada: e.prazo_interno && e.d > e.prazo_interno });
+    } else entregas.push({ ...e, tipo: "devolucao" });
+  }
+  const noPeriodo = entregas.filter((e) => e.d >= diasE.at(-1));
+  const quem = (e) => e.responsavel || e.usuario;
+  const porU = {};
+  for (const e of noPeriodo) {
+    const u = (porU[quem(e)] ||= { prim: 0, re: 0, dev: 0, atr: 0, dia: {} });
+    if (e.tipo === "entrega") { e.n === 1 ? u.prim++ : u.re++; if (e.atrasada && e.n === 1) u.atr++; u.dia[e.d] = (u.dia[e.d] || 0) + 1; }
+    else u.dev++;
+  }
+  // Aprovadas de primeira: tarefas com 1ª entrega no período que nunca foram devolvidas.
+  const devolvidas = new Set(entregas.filter((e) => e.tipo === "devolucao").map((e) => e.tarefa_id));
+  const primeiras = noPeriodo.filter((e) => e.tipo === "entrega" && e.n === 1);
+  const semCorrecao = {};
+  for (const e of primeiras) { const k = quem(e); semCorrecao[k] = semCorrecao[k] || { t: 0, ok: 0 }; semCorrecao[k].t++; if (!devolvidas.has(e.tarefa_id)) semCorrecao[k].ok++; }
+  const linkE = (r, d) => { const q = new URLSearchParams(url.searchParams); q.set("ent_resp", r); d ? q.set("ent_dia", d) : q.delete("ent_dia"); return `/indicadores?${q}#entregas`; };
+  const tabelaE = `<div style="overflow-x:auto"><table class="prod"><tr><th style="text-align:left">Colaborador</th><th>1ª entrega</th><th>Reentregas (após correção)</th><th>Devolvidas para correção</th><th>Aprovadas sem correção</th><th>1ª entrega atrasada</th>${diasE
+      .map((d) => `<th>${d.slice(8, 10)}/${d.slice(5, 7)}<div class="meta" style="font-weight:400">${["dom", "seg", "ter", "qua", "qui", "sex", "sáb"][new Date(d + "T12:00:00Z").getUTCDay()]}</div></th>`).join("")}</tr>
+    ${usuarios.map((u) => { const x = porU[u.email] || { prim: 0, re: 0, dev: 0, atr: 0, dia: {} }; const sc = semCorrecao[u.email];
+      return `<tr><td style="text-align:left;white-space:nowrap"><a href="${esc(linkE(u.email, ""))}">${esc(u.nome)}</a></td><td style="text-align:center;font-weight:600">${x.prim}</td><td style="text-align:center">${x.re}</td>
+        <td style="text-align:center;${x.dev ? "color:var(--alerta);font-weight:600" : ""}">${x.dev}</td><td style="text-align:center">${sc ? `${sc.ok} de ${sc.t} (${Math.round((sc.ok / sc.t) * 100)}%)` : "—"}</td>
+        <td style="text-align:center;${x.atr ? "color:var(--alerta);font-weight:600" : ""}">${x.atr}</td>
+        ${diasE.map((d) => x.dia[d] ? `<td style="text-align:center"><a href="${esc(linkE(u.email, d))}" style="text-decoration:none;color:var(--tinta);font-weight:600">${x.dia[d]}</a></td>` : '<td style="color:var(--linha);text-align:center">·</td>').join("")}</tr>`;
+    }).join("")}</table></div>`;
+  const eR = g("ent_resp", ""), eD = /^\d{4}-\d{2}-\d{2}$/.test(g("ent_dia", "")) ? g("ent_dia") : "";
+  let detalheE = "";
+  if (eR) {
+    const itens = noPeriodo.filter((e) => quem(e) === eR && (!eD || e.d === eD)).reverse();
+    detalheE = `<div style="margin-top:14px;border-top:2px solid var(--ocre);padding-top:10px"><strong>${esc(nomes[eR] || eR)}</strong> · ${eD ? formatarData(eD) : `últimos ${ep} dias`} · ${itens.length} movimentos
+      <a href="${esc((() => { const q = new URLSearchParams(url.searchParams); q.delete("ent_resp"); q.delete("ent_dia"); return "/indicadores?" + q; })())}#entregas" style="margin-left:8px">fechar</a>
+      <table class="prod" style="margin-top:8px"><tr><th style="text-align:left">Quando</th><th style="text-align:left">Movimento</th><th style="text-align:left">Peça</th><th style="text-align:left">Processo</th><th>Protocolar até</th><th>Situação</th></tr>
+      ${itens.map((e) => `<tr><td style="text-align:left">${formatarData(e.d)} ${esc(String(e.em || "").slice(11, 16))} UTC</td>
+        <td style="text-align:left">${e.tipo === "devolucao" ? '<span style="color:var(--alerta)">Devolvida para correção</span>' : e.n === 1 ? "1ª entrega para revisão" : `Reentrega nº ${e.n - 1} (após correção)`}</td>
+        <td style="text-align:left"><a href="/tarefas/${e.id}">${esc(e.peca || e.titulo)}</a></td><td style="text-align:left">${esc(e.processo || "")}</td><td>${esc(formatarData(e.prazo_interno)) || "—"}</td>
+        <td>${e.tipo === "entrega" ? (e.atrasada ? '<span style="color:var(--alerta);font-weight:600">entregue após a data</span>' : '<span style="color:#2E7D4F">no prazo</span>') : ""}</td></tr>`).join("") || '<tr><td colspan="6">Nada no período.</td></tr>'}
+      </table></div>`;
+  }
+  const c10 = cartao("Entregas para revisão (prazos)", "Produção de quem elabora a peça: conta quando o prazo vai para Revisão. Reentregas são as peças enviadas de novo depois de devolvidas para correção.",
+    formFiltros(url, ["ent_p", "ent_resp", "ent_dia"], seletor("ent_p", [[7, "Últimos 7 dias"], [14, "Últimos 14 dias"], [30, "Últimos 30 dias"]], ep)) + tabelaE + detalheE, "entregas");
+
+  return `${c10}<div style="height:18px"></div>${c9}<div style="height:18px"></div><div class="ind-grade">${c1}${c2}</div><div style="height:18px"></div>${c3}<div style="height:18px"></div>
     <div class="ind-grade">${c5}${c6}</div><div style="height:18px"></div><div class="ind-grade">${c4}${c7}</div><div style="height:18px"></div>${c8}`;
 }
 

@@ -154,6 +154,10 @@ export async function telaTarefa(env, usuario, id, aba, nomes, modal = false, ho
       ${t.exige_validacao ? `<dt>Validação</dt><dd>${t.aprovada_por ? `aprovada por ${esc(nomes[t.aprovada_por] || t.aprovada_por)}` : `exige aprovação do Dr. Diego ${usuario.valida_pecas
         ? `<form method="post" action="${base}/aprovar" style="display:inline">${hid()}<button class="ocre">Aprovar peça</button></form>` : ""}`}</dd>` : ""}
     </dl>
+    ${t.quadro === "prazos" && t.coluna === "Revisão" && (usuario.valida_pecas || ["admin", "advogado"].includes(usuario.papel))
+      ? `<details class="inline-edit" style="margin:4px 0 8px"><summary style="color:var(--alerta)">↩ Devolver para correção</summary>
+          <form method="post" action="${base}/alterar">${hid("comentarios")}<input type="hidden" name="acao" value="devolver">
+            <input name="motivo" required placeholder="O que precisa ser corrigido" style="min-width:320px"><button class="claro">Devolver</button></form></details>` : ""}
     ${numero ? `<div style="margin:6px 0 12px"><a class="botao-pasta" href="/processos/${esc(numero)}" target="_top">📁 Abrir pasta do processo</a></div>` : ""}`;
 
   const nAtiv = itens.filter((x) => x.tipo === "atividade").length;
@@ -243,6 +247,7 @@ export async function telaTarefa(env, usuario, id, aba, nomes, modal = false, ho
       : e.acao === "comentou" ? "comentou"
       : e.acao === "anexou" ? `anexou ${esc(e.para || "arquivo")}`
       : e.acao === "concluiu" ? "concluiu"
+      : e.acao === "devolveu" ? "devolveu para correção (voltou para Em andamento)"
       : e.acao === "reabriu" ? `reabriu (voltou para ${esc(e.para || "")})`
       : e.acao === "alterou" ? `alterou ${esc(e.de || "")}: ${esc(e.para || "")}`
       : e.acao === "item" ? esc(e.para || "")
@@ -301,6 +306,13 @@ export async function alterarTarefa(env, usuario, id, form) {
     if (!podeIrPara(t.quadro, t.coluna, destino)) return ordem;
     await env.DB.prepare("UPDATE tarefas SET coluna = ?, concluida_em = ? WHERE id = ?").bind(destino, destino === ultima ? new Date().toISOString() : null, id).run();
     await ev("moveu", t.coluna, destino);
+  } else if (acao === "devolver") {
+    if (t.quadro !== "prazos" || t.coluna !== "Revisão") return "Só é possível devolver um prazo que está em Revisão.";
+    const motivo = String(form.get("motivo") || "").trim();
+    if (!motivo) return "Informe o que precisa ser corrigido.";
+    await env.DB.prepare("UPDATE tarefas SET coluna = 'Em andamento', aprovada_por = NULL, aprovada_em = NULL WHERE id = ?").bind(id).run();
+    await env.DB.prepare("INSERT INTO comentarios (tarefa_id, usuario, texto, para_validacao) VALUES (?, ?, ?, 0)").bind(id, usuario.email, `Devolvido para correção: ${motivo}`).run();
+    await ev("devolveu", "Revisão", "Em andamento");
   } else if (acao === "quadro") {
     const novo = String(form.get("quadro") || "");
     if (!QUADROS[novo] || novo === t.quadro) return null;
