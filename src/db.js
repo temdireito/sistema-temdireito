@@ -77,6 +77,30 @@ const ESQUEMA = [
     criado_em TEXT NOT NULL DEFAULT (datetime('now'))
   )`,
   `CREATE INDEX IF NOT EXISTS idx_proc_principal ON processos(principal)`,
+  `CREATE TABLE IF NOT EXISTS clientes (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    nome TEXT NOT NULL,
+    nome_normalizado TEXT NOT NULL,
+    cpf TEXT,
+    telefone TEXT,
+    email TEXT,
+    cidade_uf TEXT,
+    observacoes TEXT,
+    criado_em TEXT NOT NULL DEFAULT (datetime('now'))
+  )`,
+  `CREATE INDEX IF NOT EXISTS idx_clientes_nome ON clientes(nome_normalizado)`,
+  `CREATE TABLE IF NOT EXISTS historicos (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    processo TEXT NOT NULL,
+    tipo TEXT NOT NULL,               -- manual | atendimento | documento
+    titulo TEXT NOT NULL,
+    texto TEXT,
+    link TEXT,
+    data TEXT,
+    usuario TEXT,
+    criado_em TEXT NOT NULL DEFAULT (datetime('now'))
+  )`,
+  `CREATE INDEX IF NOT EXISTS idx_hist_proc ON historicos(processo)`,
   `CREATE TABLE IF NOT EXISTS feriados (
     data TEXT PRIMARY KEY,
     descricao TEXT NOT NULL
@@ -146,9 +170,28 @@ export async function garantirEsquema(db) {
     ...USUARIOS.map((u) => insUsuario.bind(...u)),
     ...FERIADOS.map((f) => insFeriado.bind(...f)),
   ]);
-  try {
-    await db.prepare("ALTER TABLE publicacoes ADD COLUMN partes TEXT").run();
-  } catch {}
+  const colunasNovas = [
+    "ALTER TABLE publicacoes ADD COLUMN partes TEXT",
+    "ALTER TABLE processos ADD COLUMN cliente_id INTEGER",
+    "ALTER TABLE processos ADD COLUMN status TEXT NOT NULL DEFAULT 'ativo'",
+    "ALTER TABLE processos ADD COLUMN encerrado_em TEXT",
+    "ALTER TABLE processos ADD COLUMN motivo_encerramento TEXT",
+    "ALTER TABLE processos ADD COLUMN plataforma TEXT",
+    "ALTER TABLE processos ADD COLUMN conta_afetada TEXT",
+    "ALTER TABLE processos ADD COLUMN valor_causa TEXT",
+    "ALTER TABLE processos ADD COLUMN data_distribuicao TEXT",
+    "ALTER TABLE processos ADD COLUMN responsavel TEXT",
+    "ALTER TABLE processos ADD COLUMN link_tribunal TEXT",
+    "ALTER TABLE processos ADD COLUMN valor_condenacao TEXT",
+    "ALTER TABLE processos ADD COLUMN criado_por TEXT",
+    "ALTER TABLE tarefas ADD COLUMN tipo TEXT",
+    "ALTER TABLE tarefas ADD COLUMN hora TEXT",
+  ];
+  for (const sql of colunasNovas) {
+    try {
+      await db.prepare(sql).run();
+    } catch {}
+  }
   // Cria a pasta de cada processo que já tem publicação.
   await db.prepare(
     `INSERT OR IGNORE INTO processos (numero, numero_mascara, tribunal, orgao, classe, ultima_mov)

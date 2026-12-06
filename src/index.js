@@ -13,7 +13,11 @@ import {
   somarDiasUteis,
 } from "./pop.js";
 import { esc, pagina, paginaErro, redirecionar } from "./ui.js";
-import { aplicarEtiquetas, editarProcesso, salvarEtiquetas, telaProcesso, telaProcessos } from "./processos.js";
+import {
+  adicionarIncidente, aplicarEtiquetas, criarAtividade, criarHistorico, criarPasta, definirCliente, desvincular,
+  editarProcesso, encerrar, reabrir, salvarEtiquetas, soDigitos, telaProcesso, telaProcessos, vincularPrincipal,
+} from "./processos.js";
+import { criarCliente, editarCliente, nomeDoAutor, telaCliente, telaClientes, vincularAutomatico } from "./clientes.js";
 import { telaAgenda } from "./agenda.js";
 
 const PODE_LER = (u) => u.le_publicacoes === 1 || u.papel === "admin";
@@ -462,15 +466,60 @@ export default {
       if ((m = url.pathname.match(/^\/tarefas\/(\d+)\/mover$/))) return moverTarefa(env, usuario, Number(m[1]), form);
       if ((m = url.pathname.match(/^\/tarefas\/(\d+)\/aprovar$/))) return aprovarTarefa(env, usuario, Number(m[1]), form);
       if (url.pathname === "/tarefas") return criarTarefa(env, usuario, form);
-      if ((m = url.pathname.match(/^\/processos\/(\d+)\/editar$/))) {
-        if (!(ADMIN(usuario) || PODE_LER(usuario))) return paginaErro("Sem permissão.");
-        await editarProcesso(env, m[1], form);
-        return redirecionar(`/processos/${m[1]}`);
+      const volta = String(form.get("volta") || "");
+      const editor = ADMIN(usuario) || PODE_LER(usuario);
+      if ((m = url.pathname.match(/^\/processos\/(\d+)\/(editar|etiquetas|cliente|criar-cliente|vincular-principal|adicionar-incidente|desvincular|encerrar|reabrir|atividade|historico)$/))) {
+        if (!editor) return paginaErro("Sem permissão.");
+        const [, num, acao] = m;
+        if (acao === "editar") await editarProcesso(env, num, form);
+        if (acao === "etiquetas") await salvarEtiquetas(env, num, form);
+        if (acao === "cliente") await definirCliente(env, num, Number(form.get("cliente_id")));
+        if (acao === "criar-cliente") {
+          const p = await env.DB.prepare("SELECT polo_ativo FROM processos WHERE numero = ?").bind(num).first();
+          const f = new FormData();
+          f.set("nome", nomeDoAutor(p?.polo_ativo));
+          const id = await criarCliente(env, f);
+          if (id) await definirCliente(env, num, id);
+        }
+        if (acao === "vincular-principal") await vincularPrincipal(env, num, form.get("principal"));
+        if (acao === "adicionar-incidente") await adicionarIncidente(env, num, form.get("incidente"));
+        if (acao === "desvincular") await desvincular(env, num);
+        if (acao === "encerrar") await encerrar(env, num, form);
+        if (acao === "reabrir") await reabrir(env, num);
+        if (acao === "atividade") {
+          const id = await criarAtividade(env, usuario, num, form);
+          if (id) await registrarEvento(env.DB, id, usuario.email, "criada", null, "nova");
+        }
+        if (acao === "historico") await criarHistorico(env, usuario, num, form);
+        return redirecionar(volta.startsWith("/") ? volta.replace(/[?&]novo=[^&#]*/, "") : `/processos/${num}`);
       }
-      if ((m = url.pathname.match(/^\/processos\/(\d+)\/etiquetas$/))) {
-        if (!(ADMIN(usuario) || PODE_LER(usuario))) return paginaErro("Sem permissão.");
-        await salvarEtiquetas(env, m[1], form);
-        return redirecionar(`/processos/${m[1]}`);
+      if (url.pathname === "/processos/novo") {
+        if (!editor) return paginaErro("Sem permissão.");
+        const num = await criarPasta(env, form, usuario);
+        return redirecionar(num ? `/processos/${num}` : "/processos");
+      }
+      if (url.pathname === "/clientes") {
+        if (!editor) return paginaErro("Sem permissão.");
+        const id = await criarCliente(env, form);
+        return redirecionar(id ? `/clientes/${id}` : "/clientes");
+      }
+      if (url.pathname === "/clientes/vincular-automatico") {
+        if (!editor) return paginaErro("Sem permissão.");
+        await vincularAutomatico(env);
+        return redirecionar("/clientes");
+      }
+      if ((m = url.pathname.match(/^\/clientes\/(\d+)\/(editar|vincular-numero)$/))) {
+        if (!editor) return paginaErro("Sem permissão.");
+        const id = Number(m[1]);
+        if (m[2] === "editar") await editarCliente(env, id, form);
+        if (m[2] === "vincular-numero") {
+          const num = soDigitos(form.get("numero"));
+          if (num) {
+            await env.DB.prepare("INSERT OR IGNORE INTO processos (numero) VALUES (?)").bind(num).run();
+            await definirCliente(env, num, id);
+          }
+        }
+        return redirecionar(`/clientes/${id}`);
       }
       if (url.pathname === "/captura") {
         if (!ADMIN(usuario)) return paginaErro("Somente administradores.");
@@ -490,10 +539,19 @@ export default {
     let mp;
     if ((mp = url.pathname.match(/^\/processos\/(\d+)$/))) {
       const usuarios = await listaUsuarios(env.DB);
-      const nomes = Object.fromEntries(usuarios.map((u) => [u.email, u.nome]));
-      const r = await telaProcesso(env, mp[1], nomes, ADMIN(usuario) || PODE_LER(usuario));
+      const r = await telaProcesso(env, mp[1], usuarios, usuario, ADMIN(usuario) || PODE_LER(usuario),
+        url.searchParams.get("aba") || "resumo", url.searchParams.get("novo") || "");
       if (!r) return paginaErro("Processo não encontrado.", 404);
       return pagina({ titulo: r.titulo, subtitulo: "Pasta do processo", usuario, ativo: "processos", corpo: r.corpo, contadores: await contadores(env, usuario) });
+    }
+    if (url.pathname === "/clientes") {
+      const corpo = await telaClientes(env, url);
+      return pagina({ titulo: "Clientes", subtitulo: "Cadastro e ações de cada cliente", usuario, ativo: "clientes", corpo, contadores: await contadores(env, usuario) });
+    }
+    if ((mp = url.pathname.match(/^\/clientes\/(\d+)$/))) {
+      const r = await telaCliente(env, Number(mp[1]));
+      if (!r) return paginaErro("Cliente não encontrado.", 404);
+      return pagina({ titulo: r.titulo, subtitulo: "Ficha do cliente", usuario, ativo: "clientes", corpo: r.corpo, contadores: await contadores(env, usuario) });
     }
     if (url.pathname === "/agenda") {
       const usuarios = await listaUsuarios(env.DB);

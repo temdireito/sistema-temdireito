@@ -2,8 +2,8 @@
 import { esc } from "./ui.js";
 
 const MESES = ["janeiro", "fevereiro", "março", "abril", "maio", "junho", "julho", "agosto", "setembro", "outubro", "novembro", "dezembro"];
-const COR = { prazos: "var(--azul)", iniciais: "var(--ocre)", audiencias: "var(--roxo)" };
-const ROTULO = { prazos: "Prazo", iniciais: "Inicial", audiencias: "Audiência" };
+const COR = { prazos: "var(--azul)", iniciais: "var(--ocre)", audiencias: "var(--roxo)", eventos: "var(--cinza)" };
+const ROTULO = { prazos: "Prazo", iniciais: "Inicial", audiencias: "Audiência", eventos: "Evento" };
 
 export const CSS_AGENDA = `
 .cal{display:grid;grid-template-columns:repeat(7,1fr);gap:6px}
@@ -52,11 +52,11 @@ export async function telaAgenda(env, usuario, url, usuarios, hoje, admin) {
     const dia = iso(d);
     const evs = (porDia[dia] || [])
       .map((t) => {
-        const finalizada = ["Protocolado", "Distribuída", "Realizada"].includes(t.coluna);
+        const finalizada = ["Protocolado", "Distribuída", "Realizada", "Realizado"].includes(t.coluna);
         const atrasada = !finalizada && dia < hoje;
         return `<a class="ev ${atrasada ? "atrasada" : ""}" style="background:${COR[t.quadro]};${finalizada ? "opacity:.5;text-decoration:line-through" : ""}"
           href="/kanban?quadro=${t.quadro}" title="${esc(ROTULO[t.quadro])}: ${esc(t.peca || t.titulo)} · ${esc(t.processo || "")} · ${esc(nomes[t.responsavel] || "")}">
-          ${esc(t.peca || t.titulo)} · ${esc((nomes[t.responsavel] || "").split(" ").pop())}</a>`;
+          ${t.hora ? esc(t.hora) + " " : ""}${esc(t.peca || t.titulo)} · ${esc((nomes[t.responsavel] || "").split(" ").pop())}</a>`;
       })
       .join("");
     const classes = [
@@ -89,7 +89,7 @@ export async function telaAgenda(env, usuario, url, usuarios, hoje, admin) {
     </div>
     <div class="legenda">
       <span style="--c:var(--azul)">Prazos</span><span style="--c:var(--ocre)">Iniciais</span>
-      <span style="--c:var(--roxo)">Audiências</span><span style="--c:var(--alerta)">Contorno vermelho: atrasada</span>
+      <span style="--c:var(--roxo)">Audiências</span><span style="--c:var(--cinza)">Eventos</span><span style="--c:var(--alerta)">Contorno vermelho: atrasada</span>
     </div>
     <div class="cal">${celulas}</div>`;
 }

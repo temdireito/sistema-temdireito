@@ -52,6 +52,7 @@ export const QUADROS = {
   prazos: { titulo: "Prazos e publicações", colunas: ["A fazer", "Em andamento", "Revisão", "Protocolado"] },
   iniciais: { titulo: "Iniciais", colunas: ["Elaborar inicial", "Revisão", "Distribuir/ajuizar", "Distribuída"] },
   audiencias: { titulo: "Audiências", colunas: ["Agendada", "Preparação", "Realizada"] },
+  eventos: { titulo: "Eventos", colunas: ["Agendado", "Realizado"] },
 };
 
 // ---------- Dias úteis ----------

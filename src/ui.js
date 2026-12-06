@@ -92,7 +92,7 @@ button.claro{background:var(--off);color:var(--azul)}
 `;
 
 const ICONES = {
-  inicio: "▦", publicacoes: "▤", processos: "▣", agenda: "▥", prazos: "◫", iniciais: "✎", audiencias: "◷",
+  inicio: "▦", publicacoes: "▤", processos: "▣", clientes: "◉", agenda: "▥", prazos: "◫", iniciais: "✎", audiencias: "◷",
 };
 
 export function pagina({ titulo, subtitulo = "", usuario, ativo, corpo, contadores = {} }) {
@@ -113,6 +113,7 @@ export function pagina({ titulo, subtitulo = "", usuario, ativo, corpo, contador
   ${link("/agenda", "Agenda", "agenda")}
   ${link("/publicacoes", "Publicações", "publicacoes", contadores.publicacoes)}
   ${link("/processos", "Processos e casos", "processos")}
+  ${link("/clientes", "Clientes", "clientes")}
   <div class="secao">Gestão kanban</div>
   ${link("/kanban?quadro=prazos", "Prazos", "prazos", contadores.atrasadas)}
   ${link("/kanban?quadro=iniciais", "Iniciais", "iniciais")}

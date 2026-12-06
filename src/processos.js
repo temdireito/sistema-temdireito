@@ -1,6 +1,7 @@
 // Processos e casos: uma pasta por processo, com incidentes vinculados ao principal.
 import { esc } from "./ui.js";
 import { formatarData } from "./pop.js";
+import { clienteSugerido, idDoCampoCliente, nomeDoAutor, normalizarNome, opcoesClientesDatalist } from "./clientes.js";
 
 export const ETIQUETAS_PROCESSO = [
   "liminar deferida",
@@ -15,6 +16,16 @@ export const ETIQUETAS_PROCESSO = [
   "sentença",
   "acórdão",
   "cumprimento de sentença",
+];
+
+export const MOTIVOS_ENCERRAMENTO = [
+  "Acordo cumprido",
+  "Sentença/acórdão cumprido e valores levantados",
+  "Desistência",
+  "Extinção sem resolução do mérito",
+  "Improcedência transitada em julgado",
+  "Arquivamento definitivo",
+  "Outro",
 ];
 
 const COR = {
@@ -41,19 +52,34 @@ export async function aplicarEtiquetas(db, numero, novas) {
   }
 }
 
-function soDigitos(v) {
+export function soDigitos(v) {
   return String(v || "").replace(/\D/g, "");
 }
+
+function mascara(n) {
+  const d = soDigitos(n);
+  return d.length === 20 ? `${d.slice(0, 7)}-${d.slice(7, 9)}.${d.slice(9, 13)}.${d.slice(13, 14)}.${d.slice(14, 16)}.${d.slice(16)}` : d;
+}
+
+// ---------------- Lista ----------------
 
 export async function telaProcessos(env, url) {
   const busca = (url.searchParams.get("q") || "").trim();
   const etiqueta = url.searchParams.get("etiqueta") || "";
-  let sql = `SELECT p.*, (SELECT COUNT(*) FROM processos i WHERE i.principal = p.numero) AS incidentes,
+  const status = url.searchParams.get("status") || "ativo";
+  const semCliente = url.searchParams.get("sem_cliente") === "1";
+  let sql = `SELECT p.*, c.nome AS cliente_nome,
+             (SELECT COUNT(*) FROM processos i WHERE i.principal = p.numero) AS incidentes,
              (SELECT COUNT(*) FROM publicacoes x WHERE x.processo = p.numero) AS pubs
-             FROM processos p WHERE 1=1`;
+             FROM processos p LEFT JOIN clientes c ON c.id = p.cliente_id WHERE 1=1`;
   const params = [];
+  if (status !== "todos") {
+    sql += " AND p.status = ?";
+    params.push(status);
+  }
+  if (semCliente) sql += " AND p.cliente_id IS NULL AND p.principal IS NULL";
   if (busca) {
-    sql += " AND (p.numero LIKE ? OR p.titulo LIKE ? OR p.polo_ativo LIKE ? OR p.polo_passivo LIKE ?)";
+    sql += " AND (p.numero LIKE ? OR p.titulo LIKE ? OR p.polo_ativo LIKE ? OR c.nome LIKE ?)";
     const d = soDigitos(busca);
     params.push(`%${d || busca}%`, `%${busca}%`, `%${busca}%`, `%${busca}%`);
   }
@@ -63,125 +89,445 @@ export async function telaProcessos(env, url) {
   }
   sql += " ORDER BY p.ultima_mov DESC LIMIT 300";
   const { results } = await env.DB.prepare(sql).bind(...params).all();
-  const total = (await env.DB.prepare("SELECT COUNT(*) AS n FROM processos").first())?.n || 0;
+  const tot = await env.DB.prepare(
+    "SELECT SUM(status='ativo') AS ativos, SUM(status='encerrado') AS encerrados, COUNT(*) AS todos FROM processos"
+  ).first();
 
   const linhas = results
     .map((p) => {
       const tags = JSON.parse(p.etiquetas || "[]");
       return `<tr>
         <td><a href="/processos/${esc(p.numero)}"><strong>${esc(p.titulo || "Partes não identificadas")}</strong></a><br>
-          <span class="meta">${esc(p.numero_mascara || p.numero)}${p.principal ? ` · incidente de <a href="/processos/${esc(p.principal)}">${esc(p.principal)}</a>` : ""}</span>
-          <div>${tagsHtml(tags)}</div></td>
+          <span class="meta">${esc(p.numero_mascara || mascara(p.numero))}${p.principal ? ` · incidente de <a href="/processos/${esc(p.principal)}">${esc(mascara(p.principal))}</a>` : ""}</span>
+          <div>${tagsHtml(tags)}${p.status === "encerrado" ? '<span class="tag vermelha">encerrado</span>' : ""}</div></td>
+        <td>${p.cliente_nome ? `<a href="/clientes/${p.cliente_id}">${esc(p.cliente_nome)}</a>` : '<span class="meta">sem cliente</span>'}</td>
         <td>${esc(p.classe || "")}<br><span class="meta">${esc(p.tribunal || "")} · ${esc(p.orgao || "")}</span></td>
         <td class="n">${p.incidentes || 0}</td>
-        <td class="n">${p.pubs || 0}</td>
         <td>${esc(formatarData(p.ultima_mov))}</td></tr>`;
     })
     .join("");
 
+  const q = (extra) => `/processos?${new URLSearchParams({ status, ...(etiqueta ? { etiqueta } : {}), ...extra })}`;
   const filtrosEtiqueta = ETIQUETAS_PROCESSO.map(
-    (e) => `<a href="/processos?etiqueta=${encodeURIComponent(e)}" class="${etiqueta === e ? "ativo" : ""}">${esc(e)}</a>`
+    (e) => `<a href="${q({ etiqueta: e })}" class="${etiqueta === e ? "ativo" : ""}">${esc(e)}</a>`
   ).join("");
 
   return `<form method="get" class="linha" style="margin:0 0 14px">
+      <input type="hidden" name="status" value="${esc(status)}">
       <label style="flex:1">Buscar por número, cliente ou parte<input name="q" value="${esc(busca)}" placeholder="Ex.: 4240656 ou nome do cliente"></label>
       <button>Buscar</button>
+      <a href="#novo" class="tag" style="padding:8px 12px">+ Nova pasta</a>
     </form>
-    <div class="filtros"><a href="/processos" class="${!etiqueta ? "ativo" : ""}">Todos (${total})</a>${filtrosEtiqueta}</div>
+    <div class="filtros">
+      <a href="/processos?status=ativo" class="${status === "ativo" && !semCliente ? "ativo" : ""}">Ativos (${tot?.ativos || 0})</a>
+      <a href="/processos?status=encerrado" class="${status === "encerrado" ? "ativo" : ""}">Encerrados (${tot?.encerrados || 0})</a>
+      <a href="/processos?status=todos" class="${status === "todos" ? "ativo" : ""}">Todos (${tot?.todos || 0})</a>
+      <a href="/processos?status=ativo&sem_cliente=1" class="${semCliente ? "ativo" : ""}">Sem cliente</a>
+    </div>
+    <div class="filtros">${filtrosEtiqueta}${etiqueta ? `<a href="/processos?status=${esc(status)}">limpar etiqueta</a>` : ""}</div>
     <div class="painel"><table>
-      <tr><th>Título / processo</th><th>Ação / foro</th><th style="text-align:right">Incidentes</th><th style="text-align:right">Publicações</th><th>Últ. mov.</th></tr>
-      ${linhas || '<tr><td colspan="5" class="vazio">Nenhum processo. As pastas são criadas automaticamente a cada busca no DJEN.</td></tr>'}
-    </table></div>`;
+      <tr><th>Título / processo</th><th>Cliente</th><th>Ação / foro</th><th style="text-align:right">Incidentes</th><th>Últ. mov.</th></tr>
+      ${linhas || '<tr><td colspan="5" class="vazio">Nenhum processo nesta lista.</td></tr>'}
+    </table></div>
+    <div class="painel" id="novo"><h2>Nova pasta de processo</h2><div class="sub">Para processos que ainda não tiveram publicação no DJEN</div>
+      <form class="linha" method="post" action="/processos/novo">
+        <label>Número do processo<input name="numero" required></label>
+        <label style="flex:1">Título (cliente x parte contrária)<input name="titulo"></label>
+        <label>Classe<input name="classe" placeholder="Ex.: Procedimento Comum Cível"></label>
+        <label>Vara/órgão<input name="orgao"></label>
+        <button class="ocre">Criar pasta</button>
+      </form></div>`;
 }
 
-export async function telaProcesso(env, numero, nomes, podeEditar) {
+export async function criarPasta(env, form, usuario) {
+  const numero = soDigitos(form.get("numero"));
+  if (!numero) return null;
+  await env.DB.prepare(
+    `INSERT INTO processos (numero, numero_mascara, titulo, classe, orgao, tribunal, ultima_mov, criado_por)
+     VALUES (?, ?, ?, ?, ?, ?, date('now'), ?)
+     ON CONFLICT(numero) DO UPDATE SET titulo = COALESCE(titulo, excluded.titulo)`
+  ).bind(numero, mascara(numero), str(form, "titulo"), str(form, "classe"), str(form, "orgao"),
+    numero.length === 20 && numero.slice(13, 16) === "826" ? "TJSP" : null, usuario?.email || null).run();
+  return numero;
+}
+
+function str(form, nome) {
+  const v = String(form.get(nome) || "").trim();
+  return v || null;
+}
+
+// ---------------- Pasta ----------------
+
+const TIPOS_ATIVIDADE = {
+  prazo: { rotulo: "Prazo", quadro: "prazos", coluna: "A fazer" },
+  tarefa: { rotulo: "Tarefa", quadro: "prazos", coluna: "A fazer" },
+  audiencia: { rotulo: "Audiência", quadro: "audiencias", coluna: "Agendada" },
+  evento: { rotulo: "Evento", quadro: "eventos", coluna: "Agendado" },
+};
+const FINAIS_PASTA = ["Protocolado", "Distribuída", "Realizada", "Realizado"];
+const ROTULO_QUADRO = { prazos: "PRAZO", iniciais: "INICIAL", audiencias: "AUDIÊNCIA", eventos: "EVENTO" };
+
+const CSS_PASTA = `
+.cab{background:#fff;border:1px solid var(--linha);border-radius:10px;padding:18px 20px;margin-bottom:16px;display:flex;gap:20px;align-items:flex-start;flex-wrap:wrap}
+.cab .info{flex:1;min-width:260px;font-size:14px;line-height:1.7}
+.cab .info b{color:var(--cinza);font-weight:400;display:inline-block;min-width:96px}
+.mais{position:relative}
+.mais summary{list-style:none;background:var(--ocre);color:#fff;border-radius:8px;padding:9px 16px;cursor:pointer;font-weight:500;font-size:15px;margin:0}
+.mais summary::-webkit-details-marker{display:none}
+.mais .menu{position:absolute;right:0;top:44px;background:#fff;border:1px solid var(--linha);border-radius:10px;box-shadow:0 8px 24px rgba(8,51,67,.15);padding:6px 0;width:230px;z-index:5}
+.mais .menu a{display:block;padding:8px 16px;color:var(--azul);text-decoration:none;font-size:14px}
+.mais .menu a:hover{background:var(--fundo)}
+.mais .menu hr{border:0;border-top:1px solid var(--linha);margin:6px 0}
+.abas{display:flex;gap:4px;border-bottom:1px solid var(--linha);margin-bottom:16px}
+.abas a{padding:10px 16px;text-decoration:none;color:var(--cinza);border-bottom:3px solid transparent;font-size:15px}
+.abas a.ativo{color:var(--azul);border-bottom-color:var(--ocre);font-weight:500}
+.abas .cont{background:var(--azul);color:#fff;border-radius:9px;font-size:11px;padding:1px 6px;margin-left:4px}
+dl.dados{display:grid;grid-template-columns:160px 1fr;gap:8px 12px;margin:0;font-size:14px}
+dl.dados dt{color:var(--cinza)}
+dl.dados dd{margin:0}
+.ativ{display:grid;grid-template-columns:90px 1fr;gap:8px;padding:10px 0;border-bottom:1px solid #f0ece4;font-size:14px}
+.ativ .tipo{font-size:11px;font-weight:500;letter-spacing:.05em;color:var(--ocre)}
+.ativ.feita{opacity:.55}
+.ativ.atrasada .tipo{color:var(--alerta)}
+.hist{display:grid;grid-template-columns:90px 22px 1fr;gap:6px;padding:9px 0;border-bottom:1px solid #f0ece4;font-size:14px}
+.hist .q{color:var(--cinza);font-size:13px}
+.hist .ic{color:var(--ocre)}
+`;
+
+function formAtividade(p, tipo, usuarios, eu, oculto) {
+  const t = TIPOS_ATIVIDADE[tipo];
+  const quando = tipo === "audiencia" || tipo === "evento";
+  return `<div class="painel" id="novo-${tipo}"><h2>Novo(a) ${t.rotulo.toLowerCase()}</h2>
+    <form class="linha" method="post" action="/processos/${esc(p.numero)}/atividade">${oculto}
+      <input type="hidden" name="tipo" value="${tipo}">
+      <label style="flex:1 1 100%">Descrição<input name="titulo" required placeholder="${tipo === "audiencia" ? "Audiência de conciliação" : tipo === "prazo" ? "Ex.: Réplica" : "Ex.: acompanhar liminar"}"></label>
+      <label>Responsável<select name="responsavel">${usuarios.map((u) => `<option value="${esc(u.email)}" ${u.email === eu ? "selected" : ""}>${esc(u.nome)}</option>`).join("")}</select></label>
+      <label>${quando ? "Data" : "Prazo interno"}<input type="date" name="data" required></label>
+      ${quando ? '<label>Hora<input type="time" name="hora"></label>' : ""}
+      ${tipo === "prazo" ? '<label>Prazo legal<input type="date" name="prazo_legal"></label><label style="flex-direction:row;align-items:center;gap:4px;color:var(--azul)"><input type="checkbox" name="validacao" value="1">Exige validação</label>' : ""}
+      <label style="flex:1 1 100%">Observações<input name="observacoes"></label>
+      <button class="ocre">Criar ${t.rotulo.toLowerCase()}</button>
+    </form></div>`;
+}
+
+function formHistorico(p, tipo, oculto) {
+  const rot = { manual: "Histórico manual", atendimento: "Atendimento", documento: "Documento ou link" }[tipo];
+  return `<div class="painel" id="novo-${tipo}"><h2>${rot}</h2>
+    <form class="linha" method="post" action="/processos/${esc(p.numero)}/historico">${oculto}
+      <input type="hidden" name="tipo" value="${tipo}">
+      <label style="flex:1 1 100%">Título<input name="titulo" required placeholder="${tipo === "documento" ? "Ex.: Contrato de honorários" : tipo === "atendimento" ? "Ex.: Ligação com o cliente" : "Ex.: Petição de emenda protocolada"}"></label>
+      <label>Data<input type="date" name="data" value="${new Date().toISOString().slice(0, 10)}"></label>
+      ${tipo === "documento" ? '<label style="flex:1">Link (Google Drive, tribunal etc.)<input name="link" type="url" placeholder="https://"></label>' : ""}
+      <label style="flex:1 1 100%">${tipo === "atendimento" ? "Resumo da conversa" : "Detalhes"}<input name="texto"></label>
+      <button class="ocre">Salvar</button>
+    </form></div>`;
+}
+
+export async function telaProcesso(env, numero, usuarios, usuario, podeEditar, aba = "resumo", novo = "") {
   const p = await env.DB.prepare("SELECT * FROM processos WHERE numero = ?").bind(numero).first();
   if (!p) return null;
-  const principal = p.principal
-    ? await env.DB.prepare("SELECT * FROM processos WHERE numero = ?").bind(p.principal).first()
-    : null;
+  const nomes = Object.fromEntries(usuarios.map((u) => [u.email, u.nome]));
+  const cliente = p.cliente_id ? await env.DB.prepare("SELECT * FROM clientes WHERE id = ?").bind(p.cliente_id).first() : null;
+  const sugerido = await clienteSugerido(env.DB, p);
   const raiz = p.principal || p.numero;
   const { results: familia } = await env.DB.prepare(
-    "SELECT * FROM processos WHERE principal = ? OR numero = ? ORDER BY criado_em"
-  ).bind(raiz, raiz).all();
+    "SELECT * FROM processos WHERE principal = ? OR numero = ? ORDER BY numero = ? DESC, criado_em"
+  ).bind(raiz, raiz, raiz).all();
   const numeros = familia.map((f) => f.numero);
   const marcas = numeros.map(() => "?").join(",");
   const { results: pubs } = await env.DB.prepare(
-    `SELECT * FROM publicacoes WHERE processo IN (${marcas}) ORDER BY data_disponibilizacao DESC LIMIT 100`
+    `SELECT * FROM publicacoes WHERE processo IN (${marcas}) ORDER BY data_disponibilizacao DESC LIMIT 200`
   ).bind(...numeros).all();
   const { results: tarefas } = await env.DB.prepare(
     `SELECT * FROM tarefas WHERE REPLACE(REPLACE(REPLACE(COALESCE(processo,''),'-',''),'.',''),' ','') IN (${marcas})
      ORDER BY prazo_interno IS NULL, prazo_interno`
   ).bind(...numeros).all();
+  const { results: hist } = await env.DB.prepare(
+    `SELECT * FROM historicos WHERE processo IN (${marcas}) ORDER BY COALESCE(data, criado_em) DESC`
+  ).bind(...numeros).all();
+  const idsTarefas = tarefas.map((t) => t.id);
+  const { results: evs } = idsTarefas.length
+    ? await env.DB.prepare(`SELECT e.*, t.peca, t.titulo FROM eventos e JOIN tarefas t ON t.id = e.tarefa_id WHERE e.tarefa_id IN (${idsTarefas.map(() => "?").join(",")}) ORDER BY e.id DESC`).bind(...idsTarefas).all()
+    : { results: [] };
+
+  const hoje = new Date(Date.now() - 3 * 3600_000).toISOString().slice(0, 10);
   const tags = JSON.parse(p.etiquetas || "[]");
+  const volta = `/processos/${p.numero}?aba=${aba}`;
+  const oculto = `<input type="hidden" name="volta" value="${esc(volta)}">`;
+  const abertas = tarefas.filter((t) => !FINAIS_PASTA.includes(t.coluna));
+  const criador = p.criado_por ? nomes[p.criado_por] || p.criado_por : "captura automática (DJEN)";
 
-  const ultimoResumo = pubs.find((x) => x.ia_json);
-  const resumo = ultimoResumo ? JSON.parse(ultimoResumo.ia_json).resumo : "";
-
-  const listaFamilia = familia
-    .map((f) => `<div class="item"><a href="/processos/${esc(f.numero)}"><strong>${esc(f.classe || "Processo")}</strong></a>
-      ${f.numero === raiz ? '<span class="tag">principal</span>' : f.vinculo_origem === "automatico" ? '<span class="tag">vínculo automático</span>' : '<span class="tag">vínculo manual</span>'}
-      <div class="quando">${esc(f.numero_mascara || f.numero)} · ${esc(f.orgao || "")}</div></div>`)
-    .join("");
-
-  const linhaTempo = pubs
-    .map((x) => {
-      const ia = x.ia_json ? JSON.parse(x.ia_json) : null;
-      return `<div class="item"><div class="quando">${esc(formatarData(x.data_disponibilizacao))} · ${esc(x.tipo_comunicacao || "")} · ${esc(x.processo_mascara || "")}</div>
-        ${ia ? esc(ia.resumo) : x.sigiloso ? "Processo sigiloso: teor no sistema do tribunal." : "Ainda não classificada."}
-        <details><summary>Teor</summary><pre>${esc(x.texto)}</pre></details></div>`;
-    })
-    .join("");
-
-  const listaTarefas = tarefas
-    .map((t) => `<div class="item"><strong>${esc(t.peca || t.titulo)}</strong> · ${esc(t.coluna)}
-      <div class="quando">${esc(nomes[t.responsavel] || "")}${t.prazo_interno ? " · prazo interno " + esc(formatarData(t.prazo_interno)) : ""}</div></div>`)
-    .join("");
-
-  const edicao = podeEditar
-    ? `<div class="painel"><h2>Editar pasta</h2>
-      <form class="linha" method="post" action="/processos/${esc(p.numero)}/editar">
-        <label style="flex:1">Título (cliente x parte contrária)<input name="titulo" value="${esc(p.titulo || "")}"></label>
-        <label>Processo principal (se for incidente)<input name="principal" value="${esc(p.principal || "")}" placeholder="somente números"></label>
-        <button>Salvar</button>
-      </form>
-      <form class="linha" method="post" action="/processos/${esc(p.numero)}/etiquetas">
-        ${ETIQUETAS_PROCESSO.map((e) => `<label style="flex-direction:row;align-items:center;gap:4px;color:var(--azul)"><input type="checkbox" name="e" value="${esc(e)}" ${tags.includes(e) ? "checked" : ""}>${esc(e)}</label>`).join("")}
-        <button class="claro">Atualizar etiquetas</button>
-      </form></div>`
+  // ---- cabeçalho ----
+  const menuMais = podeEditar
+    ? `<details class="mais"><summary>+ Adicionar</summary><div class="menu">
+        <a href="?aba=${aba}&novo=tarefa#novo-tarefa">Tarefa</a>
+        <a href="?aba=${aba}&novo=evento#novo-evento">Evento</a>
+        <a href="?aba=${aba}&novo=prazo#novo-prazo">Prazo</a>
+        <a href="?aba=${aba}&novo=audiencia#novo-audiencia">Audiência</a>
+        <a href="?aba=${aba}&novo=manual#novo-manual">Histórico manual</a>
+        <hr>
+        <a href="?aba=${aba}&novo=atendimento#novo-atendimento">Atendimento</a>
+        <a href="?aba=${aba}&novo=documento#novo-documento">Documento ou link</a>
+        <hr>
+        <a href="?aba=resumo#incidentes">Recurso ou desdobramento</a>
+        <a href="?aba=dados">Editar dados</a>
+      </div></details>`
     : "";
 
-  return {
-    titulo: p.titulo || p.numero_mascara || p.numero,
-    corpo: `<div class="painel">
-        <div class="meta">${esc(p.numero_mascara || p.numero)} · ${esc(p.tribunal || "")} · ${esc(p.orgao || "")} · ${esc(p.classe || "")}</div>
-        <div>${tagsHtml(tags)}</div>
-        ${p.polo_ativo ? `<p><strong>Polo ativo:</strong> ${esc(p.polo_ativo)}<br><strong>Polo passivo:</strong> ${esc(p.polo_passivo || "")}</p>` : ""}
-        ${principal ? `<p>Incidente vinculado ao principal <a href="/processos/${esc(principal.numero)}">${esc(principal.numero_mascara || principal.numero)}</a>.</p>` : ""}
-        ${resumo ? `<p><strong>Último ato:</strong> ${esc(resumo)}</p>` : ""}
-      </div>
-      <div class="grade">
-        <div>
-          <div class="painel"><h2>Linha do tempo</h2><div class="sub">Publicações do principal e dos incidentes</div>${linhaTempo || '<p class="vazio">Sem publicações.</p>'}</div>
-        </div>
-        <div>
-          <div class="painel"><h2>Principal e incidentes</h2><div class="sub">Agravos, apelação, cumprimentos e execuções</div>${listaFamilia}</div>
-          <div class="painel"><h2>Tarefas</h2><div class="sub">Do principal e dos incidentes</div>${listaTarefas || '<p class="vazio">Nenhuma tarefa.</p>'}</div>
-          ${edicao}
-        </div>
-      </div>`,
+  const cabecalho = `<style>${CSS_PASTA}</style>
+    <div class="cab"><div class="info">
+      <div><b>Processo</b> ${esc(p.numero_mascara || mascara(p.numero))}${p.link_tribunal ? ` · <a href="${esc(p.link_tribunal)}" target="_blank" rel="noopener">abrir no tribunal</a>` : ""}</div>
+      <div><b>Cliente</b> ${cliente ? `<a href="/clientes/${cliente.id}">${esc(cliente.nome)}</a>` : '<span class="meta">não vinculado</span>'}</div>
+      <div><b>Status</b> ${p.status === "encerrado" ? `<span class="tag vermelha">encerrado</span> ${esc(formatarData(p.encerrado_em))}` : `Ativo${p.principal ? " · incidente" : ""}`}</div>
+      <div><b>Responsável</b> ${esc(nomes[p.responsavel] || "não definido")}</div>
+      <div><b>Criado por</b> ${esc(criador)}</div>
+      <div style="margin-top:6px">${tagsHtml(tags)}</div>
+    </div>${menuMais}</div>
+    ${!cliente && sugerido && podeEditar ? `<div class="aviso">Cliente provável: <strong>${esc(sugerido.nome)}</strong> (mesmo nome do autor).
+        <form method="post" action="/processos/${esc(p.numero)}/cliente" style="display:inline;margin-left:8px">${oculto}
+        <input type="hidden" name="cliente_id" value="${sugerido.id}"><button class="ocre" style="padding:4px 10px">Confirmar cliente</button></form></div>`
+      : !cliente && p.polo_ativo && podeEditar ? `<div class="aviso">Processo sem cliente.
+        <form method="post" action="/processos/${esc(p.numero)}/criar-cliente" style="display:inline;margin-left:8px">${oculto}
+        <button class="claro" style="padding:4px 10px">Cadastrar "${esc(nomeDoAutor(p.polo_ativo))}" como cliente</button></form>
+        ou vincule na aba <a href="?aba=dados">Dados</a>.</div>` : ""}
+    <div class="abas">
+      <a href="?aba=resumo" class="${aba === "resumo" ? "ativo" : ""}">Resumo</a>
+      <a href="?aba=atividades" class="${aba === "atividades" ? "ativo" : ""}">Atividades<span class="cont">${abertas.length}</span></a>
+      <a href="?aba=historico" class="${aba === "historico" ? "ativo" : ""}">Histórico</a>
+      ${podeEditar ? `<a href="?aba=dados" class="${aba === "dados" ? "ativo" : ""}">Dados e encerramento</a>` : ""}
+    </div>
+    ${novo && TIPOS_ATIVIDADE[novo] && podeEditar ? formAtividade(p, novo, usuarios, usuario.email, oculto) : ""}
+    ${novo && ["manual", "atendimento", "documento"].includes(novo) && podeEditar ? formHistorico(p, novo, oculto) : ""}`;
+
+  // ---- blocos reutilizáveis ----
+  const linhaAtividade = (t) => {
+    const feita = FINAIS_PASTA.includes(t.coluna);
+    const atrasada = !feita && t.prazo_interno && t.prazo_interno < hoje;
+    return `<div class="ativ ${feita ? "feita" : ""} ${atrasada ? "atrasada" : ""}">
+      <div class="tipo">${esc(ROTULO_QUADRO[t.quadro] || "TAREFA")}${t.tipo === "tarefa" ? "<br>TAREFA" : ""}</div>
+      <div><strong>${t.prazo_interno ? esc(formatarData(t.prazo_interno)) + (t.hora ? " " + esc(t.hora) : "") + " · " : ""}${esc(t.peca || t.titulo)}</strong>
+        <div class="meta">${esc(nomes[t.responsavel] || "")} · ${esc(t.coluna)}${atrasada ? " · atrasada" : ""}${t.exige_validacao ? (t.aprovada_por ? " · aprovada" : " · valida o sócio") : ""}</div></div></div>`;
   };
+
+  const historicoItens = [
+    ...pubs.map((x) => {
+      const ia = x.ia_json ? JSON.parse(x.ia_json) : null;
+      return { data: x.data_disponibilizacao, ic: "⬇", html: `<strong>${esc(x.tipo_comunicacao || "Publicação")} no DJEN</strong> · ${esc(x.processo_mascara || "")}<br>${ia ? esc(ia.resumo) : x.sigiloso ? "Processo sigiloso: teor no sistema do tribunal." : "Ainda não classificada."}<details><summary>Teor</summary><pre>${esc(x.texto)}</pre></details>` };
+    }),
+    ...hist.map((h) => ({
+      data: h.data || String(h.criado_em).slice(0, 10),
+      ic: h.tipo === "atendimento" ? "☎" : h.tipo === "documento" ? "📎" : "✎",
+      html: `<strong>${esc(h.titulo)}</strong>${h.tipo !== "manual" ? ` <span class="tag">${esc(h.tipo)}</span>` : ""}${h.texto ? "<br>" + esc(h.texto) : ""}${h.link ? `<br><a href="${esc(h.link)}" target="_blank" rel="noopener">${esc(h.link)}</a>` : ""}<div class="meta">${esc(nomes[h.usuario] || h.usuario || "")}</div>`,
+    })),
+    ...evs.map((e) => ({
+      data: String(e.em).slice(0, 10),
+      ic: e.acao === "aprovou" ? "✔" : "●",
+      html: `<strong>${e.acao === "criada" ? "Atividade criada" : e.acao === "aprovou" ? "Peça aprovada" : "Atividade movida para " + esc(e.para)}</strong> (${esc(nomes[e.usuario] || e.usuario || "")}) · ${esc(e.peca || e.titulo || "")}`,
+    })),
+  ].sort((a, b) => String(b.data).localeCompare(String(a.data)));
+  const renderHist = (lista) =>
+    lista.map((h) => `<div class="hist"><div class="q">${esc(formatarData(h.data))}</div><div class="ic">${h.ic}</div><div>${h.html}</div></div>`).join("");
+
+  // Sugestões de incidentes
+  let sugestoes = [];
+  if (p.cliente_id || p.polo_ativo) {
+    const { results } = await env.DB.prepare(
+      `SELECT numero, numero_mascara, classe FROM processos
+       WHERE principal IS NULL AND numero NOT IN (${marcas}) AND (${p.cliente_id ? "cliente_id = ?" : "0"} OR polo_ativo LIKE ?) LIMIT 10`
+    ).bind(...numeros, ...(p.cliente_id ? [p.cliente_id] : []), `%${nomeDoAutor(p.polo_ativo) || "@@@"}%`).all();
+    sugestoes = results;
+  }
+  const listaFamilia = familia
+    .map((f) => {
+      const ehRaiz = f.numero === raiz;
+      return `<div class="item"><a href="/processos/${esc(f.numero)}"><strong>${esc(f.classe || "Processo")}</strong></a>
+        ${ehRaiz ? '<span class="tag ocre">principal</span>' : `<span class="tag">${f.vinculo_origem === "automatico" ? "vínculo automático" : "incidente"}</span>`}
+        ${f.status === "encerrado" ? '<span class="tag vermelha">encerrado</span>' : ""}
+        ${podeEditar && !ehRaiz ? `<form method="post" action="/processos/${esc(f.numero)}/desvincular" style="display:inline;margin-left:6px">${oculto}<button class="claro" style="padding:3px 8px;font-size:12px">Desvincular</button></form>` : ""}
+        <div class="quando">${esc(f.numero_mascara || mascara(f.numero))} · ${esc(f.orgao || "")}</div></div>`;
+    })
+    .join("");
+  const blocoIncidentes = `<div class="painel" id="incidentes"><h2>Recursos e desdobramentos</h2><div class="sub">Processo principal e incidentes: agravos, apelação, cumprimentos, execuções</div>
+    ${listaFamilia}
+    ${podeEditar ? `${!p.principal ? `<form class="linha" method="post" action="/processos/${esc(raiz)}/adicionar-incidente">${oculto}
+        <label style="flex:1">Adicionar incidente a este processo<input name="incidente" placeholder="número do incidente"></label><button class="ocre">Adicionar incidente</button></form>` : ""}
+      <form class="linha" method="post" action="/processos/${esc(p.numero)}/vincular-principal">${oculto}
+        <label style="flex:1">${p.principal ? "Trocar o processo principal" : "Este processo é incidente de outro? Informe o principal"}<input name="principal" placeholder="número do processo principal"></label><button class="claro">Vincular ao principal</button></form>
+      ${sugestoes.length ? `<div class="sub" style="margin-top:12px">Possíveis processos relacionados (mesmo cliente ou autor). Confira antes de vincular</div>
+        ${sugestoes.map((s) => `<div class="item">${esc(s.classe || "")} · <a href="/processos/${esc(s.numero)}">${esc(s.numero_mascara || mascara(s.numero))}</a>
+          <form method="post" action="/processos/${esc(raiz)}/adicionar-incidente" style="display:inline;margin-left:6px">${oculto}<input type="hidden" name="incidente" value="${esc(s.numero)}"><button class="claro" style="padding:3px 8px;font-size:12px">Vincular como incidente</button></form></div>`).join("")}` : ""}` : ""}
+  </div>`;
+
+  const docs = hist.filter((h) => h.tipo === "documento");
+  const atends = hist.filter((h) => h.tipo === "atendimento");
+  const ultimoResumo = pubs.find((x) => x.ia_json);
+
+  let conteudo = "";
+  if (aba === "atividades") {
+    conteudo = `<div class="painel"><h2>Atividades do processo</h2><div class="sub">Prazos, tarefas, audiências e eventos do principal e dos incidentes</div>
+      ${tarefas.map(linhaAtividade).join("") || '<p class="vazio">Nenhuma atividade. Use o botão + Adicionar.</p>'}</div>`;
+  } else if (aba === "historico") {
+    conteudo = `<div class="painel"><h2>Histórico completo</h2><div class="sub">Publicações, movimentações da equipe, atendimentos, documentos e registros manuais</div>
+      ${renderHist(historicoItens) || '<p class="vazio">Sem histórico.</p>'}</div>`;
+  } else if (aba === "dados" && podeEditar) {
+    conteudo = await abaDados(env, p, cliente, usuarios, tags, oculto);
+  } else {
+    conteudo = `<div class="grade">
+      <div>
+        <div class="painel"><h2>Dados do processo</h2><div class="sub">Resumo da pasta</div>
+          <dl class="dados">
+            <dt>Ação</dt><dd>${esc(p.classe || "")}</dd>
+            <dt>Número</dt><dd>${esc(p.numero_mascara || mascara(p.numero))}</dd>
+            <dt>Juízo</dt><dd>${esc(p.orgao || "")} ${p.tribunal ? "· " + esc(p.tribunal) : ""}</dd>
+            ${p.polo_ativo ? `<dt>Polo ativo</dt><dd>${esc(p.polo_ativo)}</dd><dt>Polo passivo</dt><dd>${esc(p.polo_passivo || "")}</dd>` : ""}
+            <dt>Conta afetada</dt><dd>${esc([p.plataforma, p.conta_afetada].filter(Boolean).join(" · ") || "")}</dd>
+            <dt>Valor da causa</dt><dd>${esc(p.valor_causa || "")}</dd>
+            <dt>Val. condenação</dt><dd>${esc(p.valor_condenacao || "")}</dd>
+            <dt>Distribuído em</dt><dd>${esc(formatarData(p.data_distribuicao))}</dd>
+            ${ultimoResumo ? `<dt>Último ato</dt><dd>${esc(JSON.parse(ultimoResumo.ia_json).resumo)}</dd>` : ""}
+            ${p.observacoes ? `<dt>Observações</dt><dd>${esc(p.observacoes)}</dd>` : ""}
+          </dl></div>
+        <div class="painel"><h2>Últimos históricos</h2><div class="sub"><a href="?aba=historico">Ver histórico completo</a></div>${renderHist(historicoItens.slice(0, 6)) || '<p class="vazio">Sem histórico.</p>'}</div>
+        ${blocoIncidentes}
+      </div>
+      <div>
+        <div class="painel"><h2>Próximas atividades</h2><div class="sub"><a href="?aba=${aba}&novo=tarefa#novo-tarefa">+ adicionar</a></div>${abertas.slice(0, 8).map(linhaAtividade).join("") || '<p class="vazio">Nenhuma atividade aberta.</p>'}</div>
+        <div class="painel"><h2>Documentos</h2><div class="sub"><a href="?aba=${aba}&novo=documento#novo-documento">+ adicionar documento ou link</a></div>
+          ${docs.map((d) => `<div class="item"><a href="${esc(d.link || "#")}" target="_blank" rel="noopener">${esc(d.titulo)}</a><div class="quando">${esc(formatarData(d.data))}</div></div>`).join("") || '<p class="vazio">Ainda sem documentos neste processo.</p>'}</div>
+        <div class="painel"><h2>Atendimentos</h2><div class="sub"><a href="?aba=${aba}&novo=atendimento#novo-atendimento">+ adicionar atendimento</a></div>
+          ${atends.map((a) => `<div class="item"><strong>${esc(a.titulo)}</strong>${a.texto ? "<br>" + esc(a.texto) : ""}<div class="quando">${esc(formatarData(a.data))} · ${esc(nomes[a.usuario] || "")}</div></div>`).join("") || '<p class="vazio">Ainda sem atendimentos neste processo.</p>'}</div>
+      </div>
+    </div>`;
+  }
+
+  return { titulo: p.titulo || p.numero_mascara || mascara(p.numero), corpo: cabecalho + conteudo };
 }
 
+async function abaDados(env, p, cliente, usuarios, tags, oculto) {
+  const { results: clientes } = await env.DB.prepare("SELECT id, nome FROM clientes ORDER BY nome").all();
+  return `<div class="grade"><div>
+    <div class="painel"><h2>Dados do processo</h2><div class="sub">Informações da pasta</div>
+      ${opcoesClientesDatalist(clientes)}
+      <form class="linha" method="post" action="/processos/${esc(p.numero)}/editar">${oculto}
+        <label style="flex:1 1 100%">Título (cliente x parte contrária)<input name="titulo" value="${esc(p.titulo || "")}"></label>
+        <label style="flex:1 1 100%">Cliente (digite para buscar)<input name="cliente" list="lista-clientes" value="${cliente ? esc(cliente.nome) + " #" + cliente.id : ""}" placeholder="nome do cliente cadastrado"></label>
+        <label>Plataforma<select name="plataforma">${["", "Instagram", "Facebook", "WhatsApp", "Google", "YouTube", "TikTok", "X", "Outra"]
+          .map((o) => `<option ${o === (p.plataforma || "") ? "selected" : ""}>${o}</option>`).join("")}</select></label>
+        <label>Conta afetada (@ ou link)<input name="conta_afetada" value="${esc(p.conta_afetada || "")}"></label>
+        <label>Valor da causa<input name="valor_causa" value="${esc(p.valor_causa || "")}" placeholder="R$"></label>
+        <label>Valor da condenação<input name="valor_condenacao" value="${esc(p.valor_condenacao || "")}" placeholder="R$"></label>
+        <label>Distribuição<input type="date" name="data_distribuicao" value="${esc(p.data_distribuicao || "")}"></label>
+        <label>Responsável<select name="responsavel"><option value=""></option>${usuarios
+          .map((u) => `<option value="${esc(u.email)}" ${u.email === p.responsavel ? "selected" : ""}>${esc(u.nome)}</option>`).join("")}</select></label>
+        <label style="flex:1 1 100%">Link no tribunal<input name="link_tribunal" type="url" value="${esc(p.link_tribunal || "")}" placeholder="https://eproc..."></label>
+        <label style="flex:1 1 100%">Observações<input name="observacoes" value="${esc(p.observacoes || "")}"></label>
+        <button>Salvar dados</button>
+      </form></div>
+    <div class="painel"><h2>Etiquetas</h2><div class="sub">A IA adiciona as que identifica; aqui você corrige</div>
+      <form class="linha" method="post" action="/processos/${esc(p.numero)}/etiquetas">${oculto}
+        ${ETIQUETAS_PROCESSO.map((e) => `<label style="flex-direction:row;align-items:center;gap:4px;color:var(--azul)"><input type="checkbox" name="e" value="${esc(e)}" ${tags.includes(e) ? "checked" : ""}>${esc(e)}</label>`).join("")}
+        <button class="claro">Atualizar etiquetas</button>
+      </form></div>
+  </div><div>
+    <div class="painel"><h2>${p.status === "encerrado" ? "Processo encerrado" : "Encerrar processo"}</h2>
+    ${p.status === "encerrado"
+      ? `<p>Encerrado em ${esc(formatarData(p.encerrado_em))} · ${esc(p.motivo_encerramento || "")}</p>
+         <form method="post" action="/processos/${esc(p.numero)}/reabrir">${oculto}<button class="claro">Reabrir processo</button></form>`
+      : `<div class="sub">Tarefas abertas continuam no kanban até serem concluídas</div>
+         <form class="linha" method="post" action="/processos/${esc(p.numero)}/encerrar">${oculto}
+           <label>Motivo<select name="motivo">${MOTIVOS_ENCERRAMENTO.map((m) => `<option>${m}</option>`).join("")}</select></label>
+           <label>Data<input type="date" name="data" value="${new Date().toISOString().slice(0, 10)}"></label>
+           <label style="flex:1 1 100%">Observação<input name="obs"></label>
+           <button style="background:var(--alerta)">Encerrar processo</button>
+         </form>`}</div>
+  </div></div>`;
+}
+
+export async function criarAtividade(env, usuario, numero, form) {
+  const tipo = String(form.get("tipo") || "tarefa");
+  const t = TIPOS_ATIVIDADE[tipo] || TIPOS_ATIVIDADE.tarefa;
+  const titulo = String(form.get("titulo") || "").trim();
+  const data = str(form, "data");
+  if (!titulo || !data) return null;
+  const p = await env.DB.prepare("SELECT numero_mascara FROM processos WHERE numero = ?").bind(numero).first();
+  let prazo = data;
+  const legal = str(form, "prazo_legal");
+  if (legal && prazo > legal) prazo = legal;
+  const res = await env.DB.prepare(
+    `INSERT INTO tarefas (quadro, coluna, titulo, peca, processo, responsavel, prazo_interno, prazo_legal,
+      exige_validacao, observacoes, criada_por, tipo, hora) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+  ).bind(t.quadro, t.coluna, titulo, titulo, p?.numero_mascara || mascara(numero), str(form, "responsavel") || usuario.email,
+    prazo, legal, form.get("validacao") ? 1 : 0, str(form, "observacoes"), usuario.email, tipo, str(form, "hora")).run();
+  return res.meta.last_row_id;
+}
+
+export async function criarHistorico(env, usuario, numero, form) {
+  const titulo = String(form.get("titulo") || "").trim();
+  if (!titulo) return;
+  const tipo = ["manual", "atendimento", "documento"].includes(String(form.get("tipo"))) ? String(form.get("tipo")) : "manual";
+  const link = str(form, "link");
+  await env.DB.prepare("INSERT INTO historicos (processo, tipo, titulo, texto, link, data, usuario) VALUES (?, ?, ?, ?, ?, ?, ?)")
+    .bind(numero, tipo, titulo, str(form, "texto"), link && /^https?:\/\//.test(link) ? link : null, str(form, "data"), usuario.email).run();
+}
+
+// ---------------- Ações ----------------
+
 export async function editarProcesso(env, numero, form) {
-  const titulo = String(form.get("titulo") || "").trim() || null;
-  const principal = soDigitos(form.get("principal")) || null;
+  const clienteId = idDoCampoCliente(form.get("cliente"));
   await env.DB.prepare(
-    "UPDATE processos SET titulo = ?, principal = ?, vinculo_origem = CASE WHEN ? IS NULL THEN NULL ELSE 'manual' END WHERE numero = ?"
-  ).bind(titulo, principal === numero ? null : principal, principal, numero).run();
-  if (principal && principal !== numero) {
-    await env.DB.prepare("INSERT OR IGNORE INTO processos (numero) VALUES (?)").bind(principal).run();
+    `UPDATE processos SET titulo = ?, cliente_id = ?, plataforma = ?, conta_afetada = ?, valor_causa = ?, valor_condenacao = ?,
+       data_distribuicao = ?, responsavel = ?, link_tribunal = ?, observacoes = ? WHERE numero = ?`
+  ).bind(str(form, "titulo"), clienteId, str(form, "plataforma"), str(form, "conta_afetada"), str(form, "valor_causa"),
+    str(form, "valor_condenacao"), str(form, "data_distribuicao"), str(form, "responsavel"),
+    /^https?:\/\//.test(String(form.get("link_tribunal") || "")) ? str(form, "link_tribunal") : null, str(form, "observacoes"), numero).run();
+}
+
+async function garantirPasta(env, numero) {
+  await env.DB.prepare("INSERT OR IGNORE INTO processos (numero, numero_mascara) VALUES (?, ?)").bind(numero, mascara(numero)).run();
+}
+
+export async function vincularPrincipal(env, numero, principalBruto) {
+  const principal = soDigitos(principalBruto);
+  if (!principal || principal === numero) return;
+  await garantirPasta(env, principal);
+  // Se o informado for incidente de outro, sobe para o principal dele.
+  const alvo = await env.DB.prepare("SELECT principal FROM processos WHERE numero = ?").bind(principal).first();
+  const raiz = alvo?.principal || principal;
+  await env.DB.batch([
+    env.DB.prepare("UPDATE processos SET principal = ?, vinculo_origem = 'manual' WHERE numero = ?").bind(raiz, numero),
+    // Incidentes que estavam pendurados neste processo passam para o novo principal.
+    env.DB.prepare("UPDATE processos SET principal = ? WHERE principal = ?").bind(raiz, numero),
+  ]);
+}
+
+export async function adicionarIncidente(env, principal, incidenteBruto) {
+  const incidente = soDigitos(incidenteBruto);
+  if (!incidente || incidente === principal) return;
+  await garantirPasta(env, incidente);
+  await vincularPrincipal(env, incidente, principal);
+  const p = await env.DB.prepare("SELECT cliente_id FROM processos WHERE numero = ?").bind(principal).first();
+  if (p?.cliente_id) {
+    await env.DB.prepare("UPDATE processos SET cliente_id = COALESCE(cliente_id, ?) WHERE numero = ?").bind(p.cliente_id, incidente).run();
   }
+}
+
+export async function desvincular(env, numero) {
+  await env.DB.prepare("UPDATE processos SET principal = NULL, vinculo_origem = NULL WHERE numero = ?").bind(numero).run();
+}
+
+export async function definirCliente(env, numero, clienteId) {
+  if (!clienteId) return;
+  await env.DB.prepare("UPDATE processos SET cliente_id = ? WHERE numero = ? OR principal = ?").bind(clienteId, numero, numero).run();
+}
+
+export async function encerrar(env, numero, form) {
+  const motivo = [str(form, "motivo"), str(form, "obs")].filter(Boolean).join(" · ");
+  await env.DB.prepare("UPDATE processos SET status = 'encerrado', encerrado_em = ?, motivo_encerramento = ? WHERE numero = ?")
+    .bind(str(form, "data") || new Date().toISOString().slice(0, 10), motivo, numero).run();
+}
+
+export async function reabrir(env, numero) {
+  await env.DB.prepare("UPDATE processos SET status = 'ativo', encerrado_em = NULL, motivo_encerramento = NULL WHERE numero = ?").bind(numero).run();
 }
 
 export async function salvarEtiquetas(env, numero, form) {
