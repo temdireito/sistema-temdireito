@@ -23,6 +23,7 @@ import { criarCliente, editarCliente, nomeDoAutor, telaCliente, telaClientes, vi
 import { relatorioAgenda, telaAgenda } from "./agenda.js";
 import { alterarTarefa, baixarArquivo, comentar, itemTarefa, telaTarefa } from "./tarefas.js";
 import { preencherPartesEClientes } from "./partes.js";
+import { telaIndicadores } from "./indicadores.js";
 import { rotuloPerfil, salvarEtiquetaAdmin, salvarUsuario, sincronizarCloudflare, telaAdmin } from "./admin.js";
 
 const PODE_LER = (u) => u.le_publicacoes === 1 || u.papel === "admin";
@@ -621,6 +622,11 @@ export default {
       const r = await telaCliente(env, Number(mp[1]));
       if (!r) return paginaErro("Cliente não encontrado.", 404);
       return pagina({ titulo: r.titulo, subtitulo: "Ficha do cliente", usuario, ativo: "clientes", corpo: r.corpo, contadores: await contadores(env, usuario) });
+    }
+    if (url.pathname === "/indicadores") {
+      const usuarios = await listaUsuarios(env.DB);
+      const corpo = await telaIndicadores(env, url, usuario, usuarios, hojeSP());
+      return pagina({ titulo: "Indicadores", subtitulo: "Desempenho do escritório e da equipe", usuario, ativo: "indicadores", corpo, contadores: await contadores(env, usuario) });
     }
     if (url.pathname === "/conta") {
       const corpo = `<div class="painel"><h2>Minha conta</h2>

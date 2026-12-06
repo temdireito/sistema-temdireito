@@ -1,0 +1,354 @@
+// Indicadores: visão geral do escritório, gestão estratégica e indicadores pessoais.
+// Gráficos em SVG gerados no servidor, com rótulos visíveis, legenda e tabela para conferência.
+import { esc } from "./ui.js";
+import { QUADROS, ROTULO_QUADRO, formatarData } from "./pop.js";
+
+// Cores validadas (contraste entre si e para daltonismo); textos sempre na tinta do sistema.
+const C = { azul: "#1F7FB8", ocre: "#D98324", critico: "#D64545", atencao: "#E3A91B", grade: "#E3DED3", tinta: "#083343", cinza: "#788887" };
+const SQL_FINAL = "(" + Object.entries(QUADROS).map(([k, q]) => `(quadro = '${k}' AND coluna = '${q.colunas.at(-1)}')`).join(" OR ") + ")";
+const MESES = ["janeiro", "fevereiro", "março", "abril", "maio", "junho", "julho", "agosto", "setembro", "outubro", "novembro", "dezembro"];
+
+const CSS = `
+.ind-grade{display:grid;grid-template-columns:repeat(auto-fit,minmax(460px,1fr));gap:18px}
+.ind{background:#fff;border:1px solid var(--linha);border-radius:10px;padding:18px 20px}
+.ind h2{margin:0 0 4px;font-size:17px}
+.ind .sub{color:var(--cinza);font-size:13px;margin-bottom:12px}
+.ind form{display:flex;gap:8px;flex-wrap:wrap;margin:0 0 12px}
+.ind select{padding:6px 10px;border:1px solid var(--linha);border-radius:6px;background:var(--fundo);font:inherit;font-size:13px}
+.nums{display:grid;grid-template-columns:repeat(auto-fit,minmax(110px,1fr));gap:12px}
+.nums .r{font-size:13px;color:var(--cinza)}.nums .v{font-size:28px;color:var(--tinta)}.nums .v.verm{color:var(--alerta)}
+.var{font-size:12px}.var.sobe{color:#2E7D4F}.var.desce{color:var(--alerta)}
+.leg{display:flex;gap:14px;flex-wrap:wrap;font-size:12px;color:var(--tinta);margin-top:6px}
+.leg i{display:inline-block;width:11px;height:11px;border-radius:2px;margin-right:5px;vertical-align:-1px}
+.leg i.tr{height:0;border-top:2px dashed;border-radius:0;width:16px;vertical-align:3px}
+.ind details{margin-top:8px;font-size:13px}.ind details table{width:100%;border-collapse:collapse}
+.ind details td,.ind details th{padding:4px 6px;border-bottom:1px solid var(--linha);text-align:left}
+svg.graf{width:100%;height:auto;font-family:inherit}
+svg.graf text{fill:${C.tinta};font-size:13px}
+svg.graf .alvo:hover+.real,svg.graf .real:hover{opacity:.85}
+.abas-ind{display:flex;gap:6px;border-bottom:1px solid var(--linha);margin-bottom:18px}
+.abas-ind a{padding:10px 14px;text-decoration:none;color:var(--cinza);border-bottom:3px solid transparent}
+.abas-ind a.ativo{color:var(--azul);border-bottom-color:var(--ocre);font-weight:500}
+@media (max-width:700px){.ind-grade{grid-template-columns:1fr}}
+`;
+
+const iso = (d) => d.toISOString().slice(0, 10);
+const somaDias = (dia, n) => { const d = new Date(dia + "T12:00:00Z"); d.setUTCDate(d.getUTCDate() + n); return iso(d); };
+const curto = (nome) => { const p = String(nome || "—").split(" "); return p.length > 1 ? `${p[0]} ${p.at(-1)[0]}.` : p[0]; };
+const passo = (max) => { const alvo = Math.max(1, max / 4); const m = 10 ** Math.floor(Math.log10(alvo)); return Math.max(1, [1, 2, 5, 10].map((k) => k * m).find((k) => k >= alvo) || m); };
+
+function legenda(itens) {
+  return `<div class="leg">${itens.map(([nome, cor, tr]) => `<span><i class="${tr ? "tr" : ""}" style="${tr ? `border-color:${cor}` : `background:${cor}`}"></i>${esc(nome)}</span>`).join("")}</div>`;
+}
+
+function tabela(cab, linhas) {
+  return `<details><summary>Ver tabela</summary><table><tr>${cab.map((c) => `<th>${esc(c)}</th>`).join("")}</tr>${linhas
+    .map((l) => `<tr>${l.map((v) => `<td>${esc(String(v))}</td>`).join("")}</tr>`).join("")}</table></details>`;
+}
+
+// Barras verticais empilhadas. dados: [{rotulo, segs:[{nome, valor, cor}]}]
+function barrasEmpilhadas(dados) {
+  const W = 640, H = 280, mE = 34, mB = 36, mT = 20, area = H - mB - mT;
+  const max = Math.max(1, ...dados.map((d) => d.segs.reduce((s, x) => s + x.valor, 0)));
+  const p = passo(max), topo = Math.ceil(max / p) * p;
+  const larg = (W - mE) / Math.max(dados.length, 1), bw = Math.min(56, larg * 0.55);
+  let svg = "";
+  for (let v = 0; v <= topo; v += p) {
+    const y = mT + area - (v / topo) * area;
+    svg += `<line x1="${mE}" x2="${W}" y1="${y}" y2="${y}" stroke="${C.grade}"/><text x="${mE - 6}" y="${y + 4}" text-anchor="end">${v}</text>`;
+  }
+  dados.forEach((d, i) => {
+    const x = mE + i * larg + (larg - bw) / 2;
+    let base = mT + area;
+    const total = d.segs.reduce((s, x) => s + x.valor, 0);
+    d.segs.filter((s) => s.valor > 0).forEach((s, k, arr) => {
+      const h = (s.valor / topo) * area;
+      const ultimo = k === arr.length - 1;
+      const y = base - h;
+      const r = ultimo ? Math.min(4, h / 2) : 0;
+      svg += `<path d="M${x},${base - 1}V${y + r}${r ? `Q${x},${y} ${x + r},${y}H${x + bw - r}Q${x + bw},${y} ${x + bw},${y + r}` : `H${x + bw}`}V${base - 1}Z" fill="${s.cor}"><title>${esc(d.rotulo)} · ${esc(s.nome)}: ${s.valor}</title></path>`;
+      if (h >= 16) svg += `<text x="${x + bw / 2}" y="${y + h / 2 + 4}" text-anchor="middle" style="fill:#fff;font-weight:500">${s.valor}</text>`;
+      base = y - 2;
+    });
+    svg += `<text x="${x + bw / 2}" y="${base - 4}" text-anchor="middle" style="font-weight:600;font-size:12px">${total}</text>`;
+    svg += `<text x="${x + bw / 2}" y="${H - 12}" text-anchor="middle">${esc(curto(d.rotulo))}</text>`;
+  });
+  return `<svg class="graf" viewBox="0 0 ${W} ${H}" role="img">${svg}</svg>`;
+}
+
+// Barras horizontais. dados: [{rotulo, valor}]
+function barrasHorizontais(dados, cor = C.azul) {
+  const W = 640, linha = 32, mE = 150, mD = 46, H = Math.max(1, dados.length) * linha + 26;
+  const max = Math.max(1, ...dados.map((d) => d.valor));
+  const p = passo(max), topo = Math.ceil(max / p) * p;
+  const area = W - mE - mD;
+  let svg = "";
+  for (let v = 0; v <= topo; v += p) {
+    const x = mE + (v / topo) * area;
+    svg += `<line x1="${x}" x2="${x}" y1="0" y2="${H - 22}" stroke="${C.grade}"/><text x="${x}" y="${H - 6}" text-anchor="middle">${v}</text>`;
+  }
+  dados.forEach((d, i) => {
+    const y = i * linha + 6, w = (d.valor / topo) * area, h = linha - 12;
+    svg += `<text x="${mE - 8}" y="${y + h / 2 + 4}" text-anchor="end">${esc(d.rotulo.length > 22 ? curto(d.rotulo) : d.rotulo)}</text>`;
+    if (w > 0) svg += `<path d="M${mE},${y}H${mE + w - Math.min(4, w)}Q${mE + w},${y} ${mE + w},${y + 4}V${y + h - 4}Q${mE + w},${y + h} ${mE + w - Math.min(4, w)},${y + h}H${mE}Z" fill="${cor}"><title>${esc(d.rotulo)}: ${d.valor}</title></path>`;
+    svg += `<text x="${mE + w + 6}" y="${y + h / 2 + 4}" style="font-weight:600">${d.valor}</text>`;
+  });
+  return `<svg class="graf" viewBox="0 0 ${W} ${H}" role="img">${svg}</svg>`;
+}
+
+// Linhas diárias. series: [{nome, cor, valores, tracejado}], dias: ['YYYY-MM-DD']
+function linhas(series, dias, W = 640) {
+  const H = 240, mE = 34, mB = 30, mT = 14, area = H - mB - mT;
+  const max = Math.max(1, ...series.flatMap((s) => s.valores));
+  const p = passo(max), topo = Math.ceil(max / p) * p;
+  const dx = (W - mE - 10) / Math.max(dias.length - 1, 1);
+  const X = (i) => mE + i * dx, Y = (v) => mT + area - (v / topo) * area;
+  let svg = "";
+  for (let v = 0; v <= topo; v += p) svg += `<line x1="${mE}" x2="${W - 10}" y1="${Y(v)}" y2="${Y(v)}" stroke="${C.grade}"/><text x="${mE - 6}" y="${Y(v) + 4}" text-anchor="end">${v}</text>`;
+  const cada = Math.ceil(dias.length / 10);
+  dias.forEach((d, i) => { if (i % cada === 0 || i === dias.length - 1) svg += `<text x="${X(i)}" y="${H - 10}" text-anchor="middle">${d.slice(8, 10)}/${d.slice(5, 7)}</text>`; });
+  for (const s of series) {
+    svg += `<polyline fill="none" stroke="${s.cor}" stroke-width="2" ${s.tracejado ? 'stroke-dasharray="5 4"' : ""} stroke-linejoin="round" points="${s.valores.map((v, i) => `${X(i)},${Y(v)}`).join(" ")}"/>`;
+  }
+  // Camada de leitura: coluna invisível por dia com todos os valores no tooltip.
+  dias.forEach((d, i) => {
+    svg += `<rect x="${X(i) - dx / 2}" y="${mT}" width="${Math.max(dx, 6)}" height="${area}" fill="transparent"><title>${formatarData(d)}\n${series.map((s) => `${s.nome}: ${s.valores[i]}`).join("\n")}</title></rect>`;
+  });
+  const ult = dias.length - 1;
+  for (const s of series) if (s.valores[ult] > 0) svg += `<circle cx="${X(ult)}" cy="${Y(s.valores[ult])}" r="4" fill="${s.cor}" stroke="#fff" stroke-width="2"/>`;
+  return `<svg class="graf" viewBox="0 0 ${W} ${H}" role="img">${svg}</svg>`;
+}
+
+function seletor(nome, opcoes, atual, ocultos) {
+  return `<select name="${nome}" onchange="this.form.submit()">${opcoes.map(([v, r]) => `<option value="${v}" ${String(v) === String(atual) ? "selected" : ""}>${esc(r)}</option>`).join("")}</select>`;
+}
+function formFiltros(url, campos, inner) {
+  const manter = [...url.searchParams].filter(([k]) => !campos.includes(k));
+  return `<form method="get">${manter.map(([k, v]) => `<input type="hidden" name="${esc(k)}" value="${esc(v)}">`).join("")}${inner}</form>`;
+}
+const cartao = (titulo, sub, corpo, ancora) => `<div class="ind" id="${ancora}"><h2>${esc(titulo)}</h2><div class="sub">${esc(sub)}</div>${corpo}</div>`;
+const num = (v, max) => (v === undefined ? 0 : Math.max(0, Math.min(max, Number(v) || 0)));
+
+function diasEntre(inicio, fim) {
+  const r = [];
+  for (let d = inicio; d <= fim; d = somaDias(d, 1)) r.push(d);
+  return r;
+}
+
+// ---------------- Visão geral ----------------
+async function visaoGeral(env, url, usuarios, hoje) {
+  const db = env.DB;
+  const g = (k, pad) => url.searchParams.get(k) || pad;
+  const nomes = Object.fromEntries(usuarios.map((u) => [u.email, u.nome]));
+
+  // 1. Atrasadas por tipo
+  const { results: atr } = await db.prepare(`SELECT quadro, COUNT(*) n FROM tarefas WHERE NOT ${SQL_FINAL} AND prazo_interno < ? GROUP BY quadro`).bind(hoje).all();
+  const atrM = Object.fromEntries(atr.map((r) => [r.quadro, r.n]));
+  const c1 = cartao("Atividades atrasadas do escritório", "Itens abertos com data de protocolo ou execução já vencida, para reorganizar prioridades.",
+    `<div class="nums">${Object.keys(QUADROS).map((k) => `<div><div class="r">${ROTULO_QUADRO[k]}s</div><div class="v ${atrM[k] ? "verm" : ""}"><a href="/agenda?status=atrasadas&quadro=${k}" style="color:inherit;text-decoration:none">${atrM[k] || 0}</a></div></div>`).join("")}</div>`, "atrasadas");
+
+  // 2. Movimentação
+  const movP = num(g("mov_p", 30), 365) || 30;
+  const desde = somaDias(hoje, -movP);
+  const mov = await db.prepare(`SELECT SUM(CASE WHEN ultima_mov >= ? THEN 1 ELSE 0 END) com, SUM(CASE WHEN ultima_mov IS NULL OR ultima_mov < ? THEN 1 ELSE 0 END) sem FROM processos WHERE COALESCE(status,'ativo') = 'ativo'`).bind(desde, desde).first();
+  const c2 = cartao("Movimentação dos processos do escritório", "Processos ativos com e sem publicação no período, para identificar novidades ou situações atípicas.",
+    formFiltros(url, ["mov_p"], seletor("mov_p", [[7, "Últimos 7 dias"], [30, "Últimos 30 dias"], [90, "Últimos 90 dias"], [180, "Últimos 180 dias"]], movP)) +
+    `<div class="nums"><div><div class="r">Com movimentação</div><div class="v">${mov?.com || 0}</div></div><div><div class="r">Sem movimentação</div><div class="v">${mov?.sem || 0}</div></div></div>`, "movimentacao");
+
+  // 3. Últimos 3 meses
+  const tipo = ["ativos", "cadastrados", "encerrados"].includes(g("proc_tipo")) ? g("proc_tipo") : "ativos";
+  const [a, m] = hoje.split("-").map(Number);
+  const meses = [2, 1, 0].map((k) => { const d = new Date(Date.UTC(a, m - 1 - k, 1)); return { ini: iso(d), fim: iso(new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + 1, 0))), nome: MESES[d.getUTCMonth()] }; });
+  const vals = [];
+  for (const mm of meses) {
+    const fimRef = mm.fim > hoje ? hoje : mm.fim;
+    const sql = tipo === "ativos"
+      ? "SELECT COUNT(*) n FROM processos WHERE date(criado_em) <= ? AND (COALESCE(status,'ativo') = 'ativo' OR encerrado_em > ?)"
+      : tipo === "cadastrados" ? "SELECT COUNT(*) n FROM processos WHERE date(criado_em) BETWEEN ? AND ?" : "SELECT COUNT(*) n FROM processos WHERE encerrado_em BETWEEN ? AND ?";
+    const r = await db.prepare(sql).bind(...(tipo === "ativos" ? [fimRef, fimRef] : [mm.ini, fimRef])).first();
+    vals.push(r?.n || 0);
+  }
+  const c3 = cartao("Processos do escritório", "Ativos, cadastrados ou encerrados nos últimos 3 meses, para acompanhar o histórico trimestral.",
+    formFiltros(url, ["proc_tipo"], seletor("proc_tipo", [["ativos", "Processos ativos"], ["cadastrados", "Processos cadastrados"], ["encerrados", "Processos encerrados"]], tipo)) +
+    `<div class="nums">${meses.map((mm, i) => {
+      const ant = vals[i - 1];
+      const pct = i > 0 && ant ? ((vals[i] - ant) / ant) * 100 : null;
+      return `<div><div class="r" style="text-transform:capitalize">${mm.nome}</div><div class="v">${vals[i].toLocaleString("pt-BR")}</div>${pct === null ? "" : `<div class="var ${pct >= 0 ? "sobe" : "desce"}">${pct >= 0 ? "▲ +" : "▼ "}${pct.toFixed(1).replace(".", ",")}% <span class="meta">vs. mês anterior</span></div>`}</div>`;
+    }).join("")}</div><p class="meta" style="margin-top:8px">Base: data de cadastro no sistema. Antes da importação do Astrea, os meses anteriores ficam subestimados.</p>`, "processos");
+
+  // 4. Movimentação por responsável
+  const rmP = num(g("rmov_p", 30), 365) || 30;
+  const rdesde = somaDias(hoje, -rmP);
+  const { results: rmov } = await db.prepare(
+    `SELECT COALESCE(responsavel,'') r, SUM(CASE WHEN ultima_mov >= ? THEN 1 ELSE 0 END) com, SUM(CASE WHEN ultima_mov IS NULL OR ultima_mov < ? THEN 1 ELSE 0 END) sem
+     FROM processos WHERE COALESCE(status,'ativo') = 'ativo' GROUP BY 1`).bind(rdesde, rdesde).all();
+  const rmovM = Object.fromEntries(rmov.map((r) => [r.r, r]));
+  const listaR = [...usuarios.map((u) => [u.email, u.nome]), ["", "Sem responsável"]];
+  const dRmov = listaR.map(([e, n]) => ({ rotulo: n, segs: [{ nome: "Com movimentação", valor: rmovM[e]?.com || 0, cor: C.azul }, { nome: "Sem movimentação", valor: rmovM[e]?.sem || 0, cor: C.ocre }] }));
+  const c4 = cartao("Movimentação dos processos por responsável", "Com e sem publicação no período, para repriorizar esforços entre os responsáveis.",
+    formFiltros(url, ["rmov_p"], seletor("rmov_p", [[7, "Últimos 7 dias"], [30, "Últimos 30 dias"], [90, "Últimos 90 dias"]], rmP)) +
+    barrasEmpilhadas(dRmov) + legenda([["Com movimentação", C.azul], ["Sem movimentação", C.ocre]]) +
+    tabela(["Responsável", "Com", "Sem"], dRmov.map((d) => [d.rotulo, d.segs[0].valor, d.segs[1].valor])), "mov-resp");
+
+  // 5. A concluir por responsável
+  const cp = ["semana", "proxsemana", "mes", "30", "todas"].includes(g("conc_p")) ? g("conc_p") : "proxsemana";
+  const dow = new Date(hoje + "T12:00:00Z").getUTCDay();
+  const fimSemana = somaDias(hoje, 6 - dow);
+  const limite = cp === "semana" ? fimSemana : cp === "proxsemana" ? somaDias(fimSemana, 7) : cp === "mes" ? iso(new Date(Date.UTC(a, m, 0))) : cp === "30" ? somaDias(hoje, 30) : "9999-12-31";
+  const { results: conc } = await db.prepare(
+    `SELECT COALESCE(responsavel,'') r, SUM(CASE WHEN prazo_interno < ? THEN 1 ELSE 0 END) atr, SUM(CASE WHEN prazo_interno = ? THEN 1 ELSE 0 END) hj,
+       SUM(CASE WHEN prazo_interno > ? AND prazo_interno <= ? THEN 1 ELSE 0 END) prox
+     FROM tarefas WHERE NOT ${SQL_FINAL} AND prazo_interno IS NOT NULL GROUP BY 1`).bind(hoje, hoje, hoje, limite).all();
+  const concM = Object.fromEntries(conc.map((r) => [r.r, r]));
+  const dConc = usuarios.map((u) => ({ rotulo: u.nome, segs: [
+    { nome: "Atrasadas", valor: concM[u.email]?.atr || 0, cor: C.critico },
+    { nome: "Vencem hoje", valor: concM[u.email]?.hj || 0, cor: C.atencao },
+    { nome: "A vencer no período", valor: concM[u.email]?.prox || 0, cor: C.azul }] }));
+  const c5 = cartao("Atividades a concluir por responsável", "Atrasadas, de hoje e a vencer no período, para reorganizar as demandas quando necessário.",
+    formFiltros(url, ["conc_p"], seletor("conc_p", [["semana", "Esta semana"], ["proxsemana", "Até a próxima semana"], ["mes", "Este mês"], ["30", "Próximos 30 dias"], ["todas", "Todas as datas"]], cp)) +
+    barrasEmpilhadas(dConc) + legenda([["Atrasadas", C.critico], ["Vencem hoje", C.atencao], ["A vencer no período", C.azul]]) +
+    tabela(["Responsável", "Atrasadas", "Hoje", "A vencer"], dConc.map((d) => [d.rotulo, ...d.segs.map((s) => s.valor)])), "a-concluir");
+
+  // 6. Distribuição de processos ativos
+  const { results: dist } = await db.prepare("SELECT COALESCE(responsavel,'') r, COUNT(*) n FROM processos WHERE COALESCE(status,'ativo') = 'ativo' GROUP BY 1").all();
+  const distM = Object.fromEntries(dist.map((r) => [r.r, r.n]));
+  const dDist = listaR.map(([e, n]) => ({ rotulo: n, valor: distM[e] || 0 }));
+  const c6 = cartao("Distribuição de processos ativos por responsável", "Quantidade hoje, para avaliar a necessidade de redistribuir a demanda.",
+    barrasHorizontais(dDist) + tabela(["Responsável", "Processos ativos"], dDist.map((d) => [d.rotulo, d.valor])), "distribuicao");
+
+  // 7. Concluídas por dia
+  const fp = num(g("feitas_p", 30), 180) || 30;
+  const fr = g("feitas_resp", "");
+  const fq = QUADROS[g("feitas_q")] ? g("feitas_q") : "";
+  const dias = diasEntre(somaDias(hoje, -(fp - 1)), hoje);
+  let sqlF = `SELECT date(concluida_em, '-3 hours') d, COUNT(*) n FROM tarefas WHERE concluida_em IS NOT NULL AND date(concluida_em, '-3 hours') >= ?`;
+  const pf = [dias[0]];
+  if (fr) { sqlF += " AND responsavel = ?"; pf.push(fr); }
+  if (fq) { sqlF += " AND quadro = ?"; pf.push(fq); }
+  const { results: feitas } = await db.prepare(sqlF + " GROUP BY 1").bind(...pf).all();
+  const fM = Object.fromEntries(feitas.map((r) => [r.d, r.n]));
+  const serieF = dias.map((d) => fM[d] || 0);
+  const totalF = serieF.reduce((s, v) => s + v, 0);
+  const c7 = cartao("Atividades concluídas", "Concluídas por dia no período, para analisar a produtividade dos responsáveis.",
+    formFiltros(url, ["feitas_p", "feitas_resp", "feitas_q"],
+      seletor("feitas_p", [[7, "Últimos 7 dias"], [30, "Últimos 30 dias"], [90, "Últimos 90 dias"]], fp) +
+      seletor("feitas_resp", [["", "Todos os responsáveis"], ...usuarios.map((u) => [u.email, u.nome])], fr) +
+      seletor("feitas_q", [["", "Todas as atividades"], ...Object.keys(QUADROS).map((k) => [k, ROTULO_QUADRO[k] + "s"])], fq)) +
+    `<div class="meta" style="margin-bottom:4px">${totalF} concluídas · média ${(totalF / dias.length).toFixed(1).replace(".", ",")} por dia${fr ? " · " + esc(nomes[fr] || fr) : ""}</div>` +
+    linhas([{ nome: "Concluídas", cor: C.azul, valores: serieF }], dias) +
+    tabela(["Dia", "Concluídas"], dias.map((d, i) => [formatarData(d), serieF[i]]).filter((l) => l[1])), "concluidas");
+
+  // 8. Cadastrados e encerrados
+  const cdp = num(g("cad_p", 30), 365) || 30;
+  const diasC = diasEntre(somaDias(hoje, -(cdp - 1)), hoje);
+  const { results: cad } = await db.prepare("SELECT date(criado_em, '-3 hours') d, COUNT(*) n FROM processos WHERE date(criado_em, '-3 hours') >= ? GROUP BY 1").bind(diasC[0]).all();
+  const { results: enc } = await db.prepare("SELECT encerrado_em d, COUNT(*) n FROM processos WHERE encerrado_em >= ? GROUP BY 1").bind(diasC[0]).all();
+  const cadM = Object.fromEntries(cad.map((r) => [r.d, r.n])), encM = Object.fromEntries(enc.map((r) => [r.d, r.n]));
+  const sCad = diasC.map((d) => cadM[d] || 0), sEnc = diasC.map((d) => encM[d] || 0);
+  const c8 = cartao("Processos cadastrados e encerrados", "Por dia no período, para analisar a sazonalidade das demandas.",
+    formFiltros(url, ["cad_p"], seletor("cad_p", [[30, "Últimos 30 dias"], [90, "Últimos 90 dias"], [180, "Últimos 180 dias"]], cdp)) +
+    linhas([{ nome: "Cadastrados", cor: C.azul, valores: sCad }, { nome: "Encerrados", cor: C.ocre, valores: sEnc, tracejado: true }], diasC, 1300) +
+    legenda([["Cadastrados", C.azul], ["Encerrados", C.ocre, true]]) +
+    tabela(["Dia", "Cadastrados", "Encerrados"], diasC.map((d, i) => [formatarData(d), sCad[i], sEnc[i]]).filter((l) => l[1] || l[2])), "cadastrados");
+
+  return `<div class="ind-grade">${c1}${c2}</div><div style="height:18px"></div>${c3}<div style="height:18px"></div>
+    <div class="ind-grade">${c5}${c6}</div><div style="height:18px"></div><div class="ind-grade">${c4}${c7}</div><div style="height:18px"></div>${c8}`;
+}
+
+// ---------------- Gestão estratégica ----------------
+const PLATAFORMAS = [["Facebook / Instagram / WhatsApp", /facebook|instagram|whatsapp|meta platforms/i], ["Google / YouTube", /google|youtube/i], ["Microsoft", /microsoft|linkedin/i],
+  ["TikTok", /tik\s?tok|bytedance/i], ["X / Twitter", /twitter|x corp|x brasil/i], ["Kwai", /kwai|joyo/i]];
+
+async function estrategica(env, url, hoje) {
+  const db = env.DB;
+  const { results: procs } = await db.prepare("SELECT polo_ativo, polo_passivo, etiquetas FROM processos WHERE COALESCE(status,'ativo') = 'ativo'").all();
+  const porPlat = {}, porEtq = {};
+  for (const p of procs) {
+    const txt = `${p.polo_ativo || ""} ${p.polo_passivo || ""}`;
+    const pl = (PLATAFORMAS.find(([, re]) => re.test(txt)) || [txt.trim() ? "Outras partes" : "Partes não identificadas"])[0];
+    porPlat[pl] = (porPlat[pl] || 0) + 1;
+    for (const e of JSON.parse(p.etiquetas || "[]")) porEtq[e] = (porEtq[e] || 0) + 1;
+  }
+  const dPlat = Object.entries(porPlat).sort((a, b) => b[1] - a[1]).map(([rotulo, valor]) => ({ rotulo, valor }));
+  const dEtq = Object.entries(porEtq).sort((a, b) => b[1] - a[1]).slice(0, 12).map(([rotulo, valor]) => ({ rotulo, valor }));
+
+  const pp = num(url.searchParams.get("pub_p") || 30, 180) || 30;
+  const dias = diasEntre(somaDias(hoje, -(pp - 1)), hoje);
+  const { results: pubs } = await db.prepare("SELECT data_disponibilizacao d, COUNT(*) n FROM publicacoes WHERE data_disponibilizacao >= ? GROUP BY 1").bind(dias[0]).all();
+  const pM = Object.fromEntries(pubs.map((r) => [r.d, r.n]));
+  const sPub = dias.map((d) => pM[d] || 0);
+  const uteis = dias.filter((d) => ![0, 6].includes(new Date(d + "T12:00:00Z").getUTCDay())).length || 1;
+
+  // Pontualidade dos prazos protocolados: no dia de protocolo, depois dele mas antes do fatal, ou após o fatal.
+  const pon = await db.prepare(
+    `SELECT SUM(CASE WHEN date(concluida_em, '-3 hours') <= prazo_interno THEN 1 ELSE 0 END) ok,
+       SUM(CASE WHEN date(concluida_em, '-3 hours') > prazo_interno AND (prazo_legal IS NULL OR date(concluida_em, '-3 hours') <= prazo_legal) THEN 1 ELSE 0 END) tarde,
+       SUM(CASE WHEN prazo_legal IS NOT NULL AND date(concluida_em, '-3 hours') > prazo_legal THEN 1 ELSE 0 END) fora, COUNT(*) n
+     FROM tarefas WHERE quadro = 'prazos' AND coluna = 'Protocolado' AND concluida_em IS NOT NULL AND date(concluida_em, '-3 hours') >= ?`).bind(somaDias(hoje, -90)).first();
+  const pct = (v) => (pon?.n ? `${Math.round(((v || 0) / pon.n) * 100)}%` : "—");
+
+  const c1 = cartao("Processos ativos por parte contrária", "Plataformas identificadas no polo passivo ou ativo dos processos ativos.",
+    barrasHorizontais(dPlat) + tabela(["Parte contrária", "Processos"], dPlat.map((d) => [d.rotulo, d.valor])), "plataformas");
+  const c2 = cartao("Processos ativos por etiqueta", "As 12 etiquetas mais usadas nos processos ativos.",
+    (dEtq.length ? barrasHorizontais(dEtq, C.ocre) : '<p class="vazio">Nenhuma etiqueta aplicada ainda.</p>') + tabela(["Etiqueta", "Processos"], dEtq.map((d) => [d.rotulo, d.valor])), "etiquetas");
+  const c3 = cartao("Publicações recebidas", "Volume diário capturado no DJEN, para dimensionar a equipe de leitura.",
+    formFiltros(url, ["pub_p"], seletor("pub_p", [[30, "Últimos 30 dias"], [90, "Últimos 90 dias"], [180, "Últimos 180 dias"]], pp)) +
+    `<div class="meta" style="margin-bottom:4px">${sPub.reduce((s, v) => s + v, 0)} publicações · média ${(sPub.reduce((s, v) => s + v, 0) / uteis).toFixed(1).replace(".", ",")} por dia útil</div>` +
+    linhas([{ nome: "Publicações", cor: C.azul, valores: sPub }], dias) + tabela(["Dia", "Publicações"], dias.map((d, i) => [formatarData(d), sPub[i]]).filter((l) => l[1])), "publicacoes");
+  const c4 = cartao("Pontualidade dos protocolos (90 dias)", "Regra do escritório: protocolar até o dia útil anterior ao prazo legal.",
+    `<div class="nums"><div><div class="r">Protocolados</div><div class="v">${pon?.n || 0}</div></div>
+      <div><div class="r">Até a data de protocolo</div><div class="v">${pon?.ok || 0} <span class="meta">${pct(pon?.ok)}</span></div></div>
+      <div><div class="r">Depois da data, antes do fatal</div><div class="v" style="color:${(pon?.tarde || 0) ? "#9A6A00" : "inherit"}">${pon?.tarde || 0} <span class="meta">${pct(pon?.tarde)}</span></div></div>
+      <div><div class="r">Após o prazo legal</div><div class="v ${(pon?.fora || 0) ? "verm" : ""}">${pon?.fora || 0} <span class="meta">${pct(pon?.fora)}</span></div></div></div>
+      <p class="meta" style="margin-top:8px">Considera a data em que o cartão foi movido para Protocolado.</p>`, "pontualidade");
+  return `<div class="ind-grade">${c1}${c2}</div><div style="height:18px"></div><div class="ind-grade">${c3}${c4}</div>`;
+}
+
+// ---------------- Indicadores pessoais ----------------
+async function pessoais(env, url, usuario, usuarios, hoje, admin) {
+  const db = env.DB;
+  const quem = admin && url.searchParams.get("pessoa") ? url.searchParams.get("pessoa") : usuario.email;
+  const nome = (usuarios.find((u) => u.email === quem) || usuario).nome;
+  const r = await db.prepare(
+    `SELECT SUM(CASE WHEN NOT ${SQL_FINAL} AND prazo_interno < ? THEN 1 ELSE 0 END) atr,
+       SUM(CASE WHEN NOT ${SQL_FINAL} AND prazo_interno = ? THEN 1 ELSE 0 END) hj,
+       SUM(CASE WHEN NOT ${SQL_FINAL} AND prazo_interno > ? AND prazo_interno <= ? THEN 1 ELSE 0 END) sem,
+       SUM(CASE WHEN concluida_em IS NOT NULL AND date(concluida_em, '-3 hours') >= ? THEN 1 ELSE 0 END) feitas,
+       SUM(CASE WHEN concluida_em IS NOT NULL AND date(concluida_em, '-3 hours') >= ? AND prazo_interno IS NOT NULL AND date(concluida_em, '-3 hours') <= prazo_interno THEN 1 ELSE 0 END) noprazo,
+       SUM(CASE WHEN quadro = 'prazos' AND coluna = 'Revisão' THEN 1 ELSE 0 END) revisao
+     FROM tarefas WHERE responsavel = ?`).bind(hoje, hoje, hoje, somaDias(hoje, 7), somaDias(hoje, -29), somaDias(hoje, -29), quem).first();
+  const dias = diasEntre(somaDias(hoje, -29), hoje);
+  const { results: f } = await db.prepare("SELECT date(concluida_em, '-3 hours') d, COUNT(*) n FROM tarefas WHERE responsavel = ? AND concluida_em IS NOT NULL AND date(concluida_em, '-3 hours') >= ? GROUP BY 1").bind(quem, dias[0]).all();
+  const fM = Object.fromEntries(f.map((x) => [x.d, x.n]));
+  const serie = dias.map((d) => fM[d] || 0);
+  const { results: tipos } = await db.prepare("SELECT quadro, COUNT(*) n FROM tarefas WHERE responsavel = ? AND concluida_em IS NOT NULL AND date(concluida_em, '-3 hours') >= ? GROUP BY quadro").bind(quem, dias[0]).all();
+  const escolha = admin ? `<form method="get" class="linha" style="margin:0 0 14px"><input type="hidden" name="aba" value="pessoais">${seletor("pessoa", usuarios.map((u) => [u.email, u.nome]), quem)}</form>` : "";
+  return `${escolha}<div class="ind-grade">
+    ${cartao(`Situação de ${nome}`, "Hoje", `<div class="nums">
+      <div><div class="r">Atrasadas</div><div class="v ${r?.atr ? "verm" : ""}">${r?.atr || 0}</div></div>
+      <div><div class="r">Vencem hoje</div><div class="v">${r?.hj || 0}</div></div>
+      <div><div class="r">Próximos 7 dias</div><div class="v">${r?.sem || 0}</div></div>
+      <div><div class="r">Prazos em revisão</div><div class="v">${r?.revisao || 0}</div></div></div>`, "situacao")}
+    ${cartao("Produção nos últimos 30 dias", "Atividades concluídas e pontualidade", `<div class="nums">
+      <div><div class="r">Concluídas</div><div class="v">${r?.feitas || 0}</div></div>
+      <div><div class="r">Concluídas até a data</div><div class="v">${r?.feitas ? Math.round(((r.noprazo || 0) / r.feitas) * 100) + "%" : "—"}</div></div>
+      ${tipos.map((t) => `<div><div class="r">${ROTULO_QUADRO[t.quadro] || t.quadro}s</div><div class="v">${t.n}</div></div>`).join("")}</div>`, "producao")}
+    </div><div style="height:18px"></div>
+    ${cartao("Concluídas por dia", "Últimos 30 dias", linhas([{ nome: "Concluídas", cor: C.azul, valores: serie }], dias) + tabela(["Dia", "Concluídas"], dias.map((d, i) => [formatarData(d), serie[i]]).filter((l) => l[1])), "por-dia")}`;
+}
+
+export async function telaIndicadores(env, url, usuario, usuarios, hoje) {
+  const gestor = ["admin", "advogado"].includes(usuario.papel);
+  const aba = gestor && ["geral", "estrategica", "pessoais"].includes(url.searchParams.get("aba")) ? url.searchParams.get("aba") : gestor ? "geral" : "pessoais";
+  const ativos = usuarios.filter((u) => u.papel !== "leitura");
+  const conteudo = aba === "geral" ? await visaoGeral(env, url, ativos, hoje)
+    : aba === "estrategica" ? await estrategica(env, url, hoje)
+    : await pessoais(env, url, usuario, ativos, hoje, gestor);
+  const hora = new Date().toLocaleTimeString("pt-BR", { timeZone: "America/Sao_Paulo", hour: "2-digit", minute: "2-digit" });
+  const abas = gestor ? `<div class="abas-ind">
+      <a href="/indicadores?aba=geral" class="${aba === "geral" ? "ativo" : ""}">Visão geral</a>
+      <a href="/indicadores?aba=estrategica" class="${aba === "estrategica" ? "ativo" : ""}">Gestão estratégica</a>
+      <a href="/indicadores?aba=pessoais" class="${aba === "pessoais" ? "ativo" : ""}">Indicadores pessoais</a>
+      <a href="${esc(url.pathname + url.search)}" style="margin-left:auto" title="Recalcular">↻ Atualizado às ${hora}</a></div>` : "";
+  return `<style>${CSS}</style>${abas}${conteudo}`;
+}
